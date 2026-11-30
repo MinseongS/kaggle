@@ -1,0 +1,21 @@
+id: 1440a468-bdcf-4ea4-b004-c01e8d72535f
+name: VQCC 밤 연구
+provider: claude
+enabled: false
+schedule: Daily at 1:00 AM
+rrule: 0 1 * * *
+precheck: bash scripts/orca-cleanup.sh (timeout 60s)
+nextRunAt: 2026-11-15T16:00:00.000Z
+runProjectId: github:minseongs/kaggle
+runHostId: local
+projectHostSetupId: 6d755057-3402-425f-ab37-04285c486b8e
+runRepoId: 6d755057-3402-425f-ab37-04285c486b8e
+runPath: /Users/minseong/project/kaggle
+legacyRepoId: 6d755057-3402-425f-ab37-04285c486b8e
+workspaceMode: existing
+workspaceId: 6d755057-3402-425f-ab37-04285c486b8e::/Users/minseong/project/kaggle
+baseBranch: null
+reuseSession: false
+target: local:local
+host: self
+prompt: `cd competitions/google-verifiable-quantum-circuit-compilation` 후 `scripts/research_prompt.md` 를 읽고 그 지시를 그대로 수행한다. 06:00 (Asia/Seoul) 전에 마무리하고, 기록(EXPERIMENTS.md, RESEARCH.md 노트)을 남긴 뒤 이번 세션에서 한 일과 결과를 요약해 보고한다.

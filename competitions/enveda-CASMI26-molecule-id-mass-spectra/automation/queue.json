@@ -20,5 +20,65 @@
     "queued_utc": "2026-11-06 02:36",
     "last_status": "COMPLETE",
     "submitted_utc": "2026-11-06 14:31"
+  },
+  {
+    "exp": "exp017",
+    "kernel": "mins00/casmi26-sota0480",
+    "version": 1,
+    "msg": "exp017: exp014 resubmit (same kernel v1) - LB rerun noise measurement",
+    "file": "submission.csv",
+    "purpose": "info",
+    "state": "submitted",
+    "queued_utc": "2026-11-07 14:31",
+    "last_status": "COMPLETE",
+    "submitted_utc": "2026-11-07 14:31"
+  },
+  {
+    "exp": "exp018",
+    "kernel": "mins00/casmi26-sota0480",
+    "version": 1,
+    "msg": "exp018: exp014 resubmit (sota0480 v1) - daily-min",
+    "file": "submission.csv",
+    "purpose": "daily-min",
+    "state": "submitted",
+    "queued_utc": "2026-11-08 14:30",
+    "last_status": "COMPLETE",
+    "submitted_utc": "2026-11-08 14:30"
+  },
+  {
+    "exp": "exp019",
+    "kernel": "mins00/casmi26-h2g2",
+    "version": 1,
+    "msg": "exp019: H2 gate G2 S_TAU 5.0 (FL-replay npx +0.010..+0.033)",
+    "file": "submission.csv",
+    "purpose": "hypothesis",
+    "state": "submitted",
+    "queued_utc": "2026-11-09 02:37",
+    "last_status": "COMPLETE",
+    "submitted_utc": "2026-11-12 15:22"
+  },
+  {
+    "exp": "exp020",
+    "kernel": "mins00/casmi26-h2g2",
+    "version": 1,
+    "msg": "exp020: exp019 resubmit (h2g2 v1, G2) - daily-min",
+    "file": "submission.csv",
+    "purpose": "daily-min",
+    "state": "submitted",
+    "queued_utc": "2026-11-13 14:31",
+    "last_status": "COMPLETE",
+    "submitted_utc": "2026-11-13 14:31"
+  },
+  {
+    "exp": "exp021",
+    "kernel": "mins00/casmi26-sota0480",
+    "version": 1,
+    "msg": "exp021: exp014 resubmit (sota0480 v1) - daily-min",
+    "file": "submission.csv",
+    "purpose": "daily-min",
+    "state": "submitted",
+    "queued_utc": "2026-11-14 14:30",
+    "last_status": "COMPLETE",
+    "submitted_utc": "2026-11-14 14:30"
   }
 ]

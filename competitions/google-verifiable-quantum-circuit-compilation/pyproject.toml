@@ -8,6 +8,7 @@ dependencies = [
     "kkit",
     "numpy>=2.4.6",
     "optax>=0.2.8",
+    "python-sat>=1.9.dev22",
     "torch>=2.15.0",
 ]
 

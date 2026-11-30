@@ -1,0 +1,1 @@
+*Table 1. Folders of the attributed assets with their role in the pipeline, file count and size (GB = 10⁹ bytes).*

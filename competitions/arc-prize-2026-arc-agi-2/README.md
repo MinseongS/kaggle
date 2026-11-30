@@ -13,6 +13,8 @@ https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-2
 | 팀 수 / 메달 컷 (9/28 public) | 2226팀 / 금 33.47, 은 32.22, 동 31.53 |
 | Best local eval / Public | eval 은 누수로 신뢰 낮음 / public 30.69 (v8) |
 
+상태: 2026-11-02 종료 (회고: insights/postmortems/arc-prize-2026-arc-agi-2.md)
+
 ## 전략
 [research/00-strategy.md](research/00-strategy.md)
 

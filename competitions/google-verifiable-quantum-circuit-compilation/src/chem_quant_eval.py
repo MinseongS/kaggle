@@ -20,7 +20,8 @@ def to_words(t, brot):
 def quantize(npz, brot=8, edges=None):
     inp = load_inputs(str(npz))
     if edges is None:
-        edges = np.load(PUB)["tree_edges"]
+        own = np.load(npz)
+        edges = own["tree_edges"] if "tree_edges" in own.files else np.load(PUB)["tree_edges"]
     U = np.asarray(inp.params["U"], dtype=np.float64)
     R, B, N = U.shape
     w2 = to_words(tree_angles(U.reshape(-1, N), edges), brot)

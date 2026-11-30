@@ -69,7 +69,32 @@ def orca_status(name: str, aid: str, max_age_h: float, issues: list[str]) -> str
         issues.append(f"Orca '{name}' 최근 실행 상태 {st}: {(last.get('error') or '')[:120]}")
     if age > max_age_h:
         issues.append(f"Orca '{name}' 마지막 실행이 {age:.0f}시간 전")
+    # 최근 4일 안의 놓친·실패 실행 (11-10~12 Mac 종료·잠자기로 3일 동안 미실행이었는데 '문제'에 안 떴음, 2026-11-13 감독)
+    recent_bad = [r for r in runs if (NOW - dt.datetime.fromtimestamp((r.get("createdAt") or 0) / 1000)).total_seconds() < 96 * 3600
+                  and r.get("status") in ("skipped_missed", "dispatch_failed", "failed", "error")]
+    # dispatch_failed 인데 출력에 정상 종료 흔적이 있으면 '실행됨, 완료 신호만 없음' 으로 따로 센다 (2026-11-14 감독)
+    def _ran(r: dict) -> bool:
+        c = ((r.get("outputSnapshot") or {}).get("content") or "")
+        return r.get("status") == "dispatch_failed" and bool(re.search(r"exit code 0|정상 종료|submit OK", c))
+    no_signal = [r for r in recent_bad if _ran(r)]
+    recent_bad = [r for r in recent_bad if not _ran(r)]
+    fmt = lambda r: dt.datetime.fromtimestamp((r.get("scheduledFor") or r.get("createdAt") or 0) / 1000).strftime("%m-%d %H:%M")
+    if recent_bad:
+        whens = ", ".join(fmt(r) + f" {r.get('status')}" for r in recent_bad[:4])
+        issues.append(f"Orca '{name}' 최근 4일 놓친/실패 실행 {len(recent_bad)}회: {whens} (Mac 잠자기·종료, Orca 미실행 확인)")
+    if no_signal:
+        issues.append(f"🟨 Orca '{name}' 실행은 됐으나 완료 신호 없음 {len(no_signal)}회: {', '.join(fmt(r) for r in no_signal[:4])} (세션이 결과 보고 후 안 끝남)")
+    # 예정보다 1시간 넘게 늦게 시작한 실행 (Mac 잠자기 중 예약 → 깨어날 때 일괄 실행, 2026-11-14 감독)
+    late = [r for r in runs if r.get("scheduledFor") and r.get("startedAt")
+            and (NOW - dt.datetime.fromtimestamp(r["scheduledFor"] / 1000)).total_seconds() < 48 * 3600
+            and (r["startedAt"] - r["scheduledFor"]) > 3600 * 1000]
+    if late:
+        issues.append(f"Orca '{name}' 늦은 실행 {len(late)}회: " + ", ".join(
+            f"{fmt(r)} → {dt.datetime.fromtimestamp(r['startedAt'] / 1000):%m-%d %H:%M}" for r in late[:3])
+            + " (Mac 잠자기 또는 Orca 앱 꺼짐으로 예약 시각 지남)")
     snap = ((last.get("outputSnapshot") or {}).get("content") or "").strip().replace("\n", " ")
+    if re.search(r"still thinking|\x1b|\d+;\d+m\)", snap):  # Orca 가 터미널 잔상(스피너)을 잡은 경우
+        snap = "(outputSnapshot 이 터미널 잔상 — outputs/ops/research_last.md 참조)"
     return f"활성={a.get('enabled')}, 다음 {nxt_s}, 최근 #{last.get('runNumber')} {st} ({when:%m-%d %H:%M}) — {snap[:200]}"
 
 
@@ -145,20 +170,38 @@ def main() -> None:
     if act:
         span = (max(act) - min(act)).total_seconds() / 3600
         lines.append(f"- 실제 활동 {min(act):%m-%d %H:%M}~{max(act):%H:%M} ({span:.1f}시간, 파일 {len(act)}개 수정)")
-        if span < 3:
-            issues.append(f"밤 연구가 {span:.1f}시간만 활동 (5시간 중) → 일찍 멈춤, research_prompt 확인")
+        allotted = 4.5  # 01:00~05:30 (research_prompt). 기록 정리 30분은 제외
+        if span < allotted * 0.67:
+            issues.append(f"🟨 밤 연구가 {span:.1f}시간만 활동 (배정 {allotted}시간 중 {span / allotted:.0%}) → 일찍 멈춤. "
+                          "RESEARCH.md 에 멈춘 이유가 있는지, research_prompt '세션 시간을 다 쓴다' 확인")
         issues[:] = [i if not i.startswith("Orca '밤 연구' 최근 실행 상태 dispatch_failed")
                      else i + " (단, 파일 활동은 있음 → 세션은 실제로 돌았음)" for i in issues]
     else:
         issues.append("밤 연구 시간대(00:30~07:00)에 파일 활동 없음 → 연구 세션이 돌지 않았음")
+    rl = OPS / "research_last.md"
+    if rl.exists() and win_start <= dt.datetime.fromtimestamp(rl.stat().st_mtime) <= win_end + dt.timedelta(hours=1):
+        lines.append(f"- 연구 세션 자체 요약: {rl.read_text().strip().splitlines()[0][:160]}")
+    else:
+        lines.append("- 연구 세션 자체 요약 (outputs/ops/research_last.md): 이번 밤 것 없음")
     cands = sorted((ROOT / "outputs" / "candidates").glob("*")) if (ROOT / "outputs" / "candidates").exists() else []
     lines.append(f"- 후보 폴더 {len(cands)}개: {', '.join(p.name for p in cands[-5:]) or '없음'}")
-    auth = sh("bash", "-lc", "claude -p ok --max-budget-usd 0.05 < /dev/null 2>&1 | head -3", timeout=90)
-    if "Failed to authenticate" in auth or "expired" in auth:
-        issues.append("Claude 로그인 만료/실패 → Orca 자동화(연구·감독·수집)가 멈춤. `claude auth login` 필요")
-    elif "sign-in ends" in auth:
-        m = re.search(r"sign-in ends between (\S+) and (\S+)", auth)
-        issues.append(f"Claude 로그인 만료 예정 {m.group(1) if m else ''}~{m.group(2) if m else ''} → 그 전에 다시 로그인 필요")
+    # Claude 로그인 (Orca 자동화가 쓰는 일반 로그인). `claude -p` 호출은 토큰을 쓰므로 `claude auth status` 만 본다.
+    import json
+    try:
+        st = json.loads(sh("bash", "-lc", "claude auth status 2>/dev/null", timeout=60))
+    except Exception:
+        st = None
+    if not st or not st.get("loggedIn"):
+        issues.append("🟥 Claude 로그인 안 됨/조회 실패 → Orca 자동화(연구·감독·수집)가 멈춤. `claude auth login` 필요")
+    else:
+        exp_at = st.get("loginExpiresAt")
+        if exp_at:
+            left = (dt.datetime.fromisoformat(exp_at.replace("Z", "+00:00")) - dt.datetime.now(dt.timezone.utc)).total_seconds() / 86400
+            lines.append(f"- Claude 로그인 만료 {exp_at[:10]} ({left:.0f}일 남음)")
+            if left < 2:
+                issues.append(f"🟥 Claude 로그인 {left:.1f}일 뒤 만료 ({exp_at[:16]}) → 지금 `claude auth login`")
+            elif left < 7:
+                issues.append(f"🟨 Claude 로그인 {left:.1f}일 뒤 만료 ({exp_at[:16]}) → 그 전에 `claude auth login`")
 
     # 4. 제출과 LB
     lines += ["", "## 제출 (최근 8개)"]
@@ -167,6 +210,16 @@ def main() -> None:
     today = dt.datetime.now(dt.timezone.utc).date().isoformat()
     n_today = sum(1 for r in rows if r.get("date", "").startswith(today))
     lines.append(f"- 오늘(UTC) 제출 {n_today}/5")
+    if rows and n_today == 0 and dt.datetime.now(dt.timezone.utc).hour >= 22:
+        issues.append("🟨 오늘(UTC) 제출 0개, 마감(09:00 KST) 임박 → `uv run python src/harvest.py --skip-download --daily-minimum` (DIRECTIVES 11-07 저녁)")
+    # 최근 7일 중 (오늘 제외) 제출 0개로 끝난 UTC 날 = 낭비 (DIRECTIVES 2026-11-07 저녁)
+    if rows:
+        d0 = dt.datetime.now(dt.timezone.utc).date()
+        days = {r.get("date", "")[:10] for r in rows}
+        empty = [(d0 - dt.timedelta(days=k)).isoformat() for k in range(1, 8)
+                 if (d0 - dt.timedelta(days=k)).isoformat() not in days]
+        if empty:
+            issues.append(f"최근 7일 중 제출 0개로 끝난 UTC 날 {len(empty)}일: {', '.join(sorted(empty))}")
     best_lb = 0.0
     exp = ROOT / "EXPERIMENTS.md"
     exp_txt = exp.read_text()
@@ -176,12 +229,20 @@ def main() -> None:
         m = re.search(r"GM (\d+\.\d+)", desc)
         if score and m:
             gap = float(score) - float(m.group(1))
-            handled = m.group(1) in (ROOT / "outputs" / "harvest" / "lb_exclude.json").read_text() \
-                if (ROOT / "outputs" / "harvest" / "lb_exclude.json").exists() else False
+            # 처리됨 = 이 제출(같은 GM)의 dqi 가 lb_exclude 에 있음 (다른 제출로 제외된 같은 dqi 포함, 11-08)
+            hv = ROOT / "outputs" / "harvest"
+            try:
+                excl = json.loads((hv / "lb_exclude.json").read_text())
+                # LB 역산 비용으로 보정된 dqi 도 처리됨 (2026-11-13 감독의 lb_dqi_cost.json)
+                excl |= json.loads((hv / "lb_dqi_cost.json").read_text()) if (hv / "lb_dqi_cost.json").exists() else {}
+                hist = json.loads((hv / "state.json").read_text()).get("history", [])
+            except Exception:
+                excl, hist = {}, []
+            handled = any(k in excl for h in hist if f"{h.get('gm', 0):.5f}" == m.group(1) for k in h.get("keys", []))
             if abs(gap) > 0.02 and not handled:
                 issues.append(f"LB-로컬 차이 {gap:+.4f} ({desc[:60]}) → salt 민감 회로 의심")
             elif abs(gap) > 0.02:
-                lines.append(f"  - LB-로컬 차이 {gap:+.4f}: 해당 dqi 는 lb_exclude.json 으로 제외됨")
+                lines.append(f"  - LB-로컬 차이 {gap:+.4f}: 해당 dqi 는 lb_exclude.json 으로 제외 또는 lb_dqi_cost.json 으로 비용 보정됨")
             exp_txt = exp_txt.replace(f"| {m.group(1)} | (대기) |", f"| {m.group(1)} | {score} |", 1)
         if status.endswith("ERROR"):
             issues.append(f"제출 오류: {desc[:80]}")
@@ -218,7 +279,7 @@ def main() -> None:
     if free_gb < 10:
         issues.append(f"디스크 여유 {free_gb:.1f}GB < 10GB")
 
-    lines[1:1] = ["## 문제", *([f"- ⚠ {i}" for i in issues] or ["- 없음"]), ""]
+    lines[1:1] = ["## 문제", *([f"- {i}" if i[0] in "🟥🟨" else f"- ⚠ {i}" for i in issues] or ["- 없음"]), ""]
     (OPS / "status.md").write_text("\n".join(lines) + "\n")
     hist = OPS / "history.tsv"
     if not hist.exists():

@@ -9,6 +9,7 @@ J_i 를 포함하는 초평면을 하나 고를 때마다 모든 u 의 K_u = {f 
 from __future__ import annotations
 import itertools, random
 from block_planner import Basis, nullspace, span_elems
+from loader_tensor import NH
 
 NO = 35
 
@@ -26,11 +27,11 @@ def block_cols(T, block_monos, absorb=True):
     """블록 열 벡터 76개. h=75 (high 단항식 76) 는 m>=4 행이 don't care: absorb 이면 그 자유 좌표를
     다른 75열의 결합과 일치하도록 골라 열을 span 안으로 넣는다 (가능할 때)."""
     cols = []
-    for h in range(76):
+    for h in range(NH):
         v = 0
         for r, mono in enumerate(block_monos):
             li = mono - 1
-            if h == 75 and mono >= 4: continue
+            if h == NH - 1 and mono >= 4: continue
             for o in range(NO):
                 if T[li, h, o]: v |= 1 << (r * NO + o)
         cols.append(v)
@@ -40,17 +41,17 @@ def block_cols(T, block_monos, absorb=True):
             if mono < 4: fixed |= ((1 << NO) - 1) << (r * NO)
         if fixed:
             b = Basis()
-            for k, cv in enumerate(cols[:75]): b.add(cv & fixed, 1 << k)
-            rem, combo = b.reduce(cols[75] & fixed)
+            for k, cv in enumerate(cols[:NH - 1]): b.add(cv & fixed, 1 << k)
+            rem, combo = b.reduce(cols[NH - 1] & fixed)
             if rem == 0:
                 nv = 0; k = 0
                 while combo:
                     if combo & 1: nv ^= cols[k]
                     combo >>= 1; k += 1
-                assert nv & fixed == cols[75] & fixed
-                cols[75] = nv
+                assert nv & fixed == cols[NH - 1] & fixed
+                cols[NH - 1] = nv
         else:
-            cols[75] = 0
+            cols[NH - 1] = 0
     return cols
 
 

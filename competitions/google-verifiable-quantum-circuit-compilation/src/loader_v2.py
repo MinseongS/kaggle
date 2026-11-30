@@ -17,11 +17,11 @@ from pathlib import Path
 import numpy as np
 import kickmix as km
 sys.path.insert(0, str(Path(__file__).parent))
-from loader_tensor import anf_bits, delta, A, gf2rank
+from loader_tensor import anf_bits, delta, A, NH, gf2rank
 from block_planner import plan, Basis
 
 QUADS = (3, 5, 6, 9, 10)
-HIGH = [h << 4 for h in range(1, 77)]                 # high 단항식 마스크 (singleton 포함)
+HIGH = [h << 4 for h in range(1, NH + 1)]                 # high 단항식 마스크 (singleton 포함)
 HIGH_AND = [m for m in HIGH if bin(m).count("1") >= 2]  # 69
 LOW = list(range(1, 16))
 LOW_AND = [m for m in LOW if bin(m).count("1") >= 2]    # 11
@@ -57,10 +57,10 @@ def build_products(T, hard, blocks, tries, seed, log):
             assert bases[blk].add(gvec(u, f), 1 << idx)
     aH = [0] * len(chosen); bH = [0] * len(chosen)
     for bi, B in enumerate(blocks):
-        for h in range(76):
+        for h in range(NH):
             v = 0
             for r, li in enumerate(B):
-                if h == 75 and li >= 3: continue
+                if h == NH - 1 and li >= 3: continue
                 for oi, o in enumerate(hard):
                     if T[li, h, o]: v |= 1 << (r * no + oi)
             rem, combo = bases[bi].reduce(v)
@@ -86,7 +86,7 @@ def group_products(T, outs, rows, log):
         live = [li for li in rows if T[li, :, o].any()]
         for t in range(0, len(live), 2):
             r1 = live[t]
-            hrow = lambda li: sum(1 << h for h in range(76) if T[li, h, o] and not (h == 75 and li >= 3))
+            hrow = lambda li: sum(1 << h for h in range(NH) if T[li, h, o] and not (h == NH - 1 and li >= 3))
             if t + 1 < len(live):
                 r2 = live[t + 1]
                 # mixed = x^{r1}⊗bH + x^{r2}⊗aH
@@ -116,9 +116,9 @@ def compile_k(words, k, tries=300, seed=0, blocks=None, log=print):
     nout = 35
     outbits = bits8[:, :, :7].reshape(A, 35)  # o = 7j + bit
     c = anf_bits(outbits)
-    T = np.zeros((15, 76, nout), np.uint8)
+    T = np.zeros((15, NH, nout), np.uint8)
     for li, L in enumerate(LOW):
-        for hi in range(76):
+        for hi in range(NH):
             m = (hi + 1) * 16 + L
             if m < A: T[li, hi] = c[m]
     hard = [7 * j + b for j in range(5) for b in range(1, 7)]
@@ -302,14 +302,14 @@ def compile_joint(words, k, plan):
             assert bases[blk].add(gvec(u, f), 1 << idx), "dependent generator"
     aH = [0] * len(sel); bH = [0] * len(sel)
     from joint_planner import block_cols
-    Tt = np.zeros((15, 76, 35), np.uint8)
+    Tt = np.zeros((15, NH, 35), np.uint8)
     for li in range(15):
-        for hi in range(76):
+        for hi in range(NH):
             mm = (hi + 1) * 16 + li + 1
             if mm < A: Tt[li, hi] = c[mm]
     for bi, bl in enumerate(mono):
         colsb = block_cols(Tt, bl)
-        for h in range(76):
+        for h in range(NH):
             v = colsb[h]
             rem, combo = bases[bi].reduce(v)
             assert rem == 0, f"T_h not in S block {bi} h {h}"
@@ -391,14 +391,14 @@ def compile_joint_words(outbits, plan):
             idx = len(gens[blk]); gens[blk].append((p, side))
             assert bases[blk].add(gvec(u, f), 1 << idx), "dependent generator"
     aH = [0] * len(sel); bH = [0] * len(sel)
-    Tt = np.zeros((15, 76, 35), np.uint8)
+    Tt = np.zeros((15, NH, 35), np.uint8)
     for li in range(15):
-        for hi in range(76):
+        for hi in range(NH):
             mm = (hi + 1) * 16 + li + 1
             if mm < A: Tt[li, hi] = c[mm]
     for bi, bl in enumerate(mono):
         colsb = block_cols(Tt, bl)
-        for h in range(76):
+        for h in range(NH):
             rem, combo = bases[bi].reduce(colsb[h]); assert rem == 0
             for g in bits_of(combo):
                 p, side = gens[bi][g]

@@ -3,7 +3,14 @@
   uv run python -m casmi.daily health            # is the improvement loop turning? (DAILY.md step 5)
   uv run python -m casmi.daily status            # scores -> EXPERIMENTS.md, LB snapshot, auto-submit queued kernels
   uv run python -m casmi.daily status --dry-run  # same, but never submits
-  uv run python -m casmi.daily enqueue --kernel mins00/casmi26-x --version 3 --exp exp015 --msg "exp015: ..."
+  uv run python -m casmi.daily enqueue --kernel mins00/casmi26-x --version 3 --exp exp015 --msg "exp015: ..." \
+      --purpose hypothesis|info|daily-min     # 제출 범주 (DIRECTIVES 2026-11-07 제출 정책)
+
+purpose: hypothesis = 가설 검증 제출 (최종 리스트 Δ 통과 필요, DAILY 절대 규칙),
+         info = 정보 가치 제출 (exp014 재제출로 노이즈 측정, private 견고성 후보, 최종 2개 후보),
+         daily-min = 그날(UTC) 아직 제출이 없을 때 23:30 실행의 최소 1회 제출 (현재 best 후보).
+The CV gate is the agent's job (evidence in EXPERIMENTS.md before enqueue); this script submits any
+COMPLETE queued item within the daily limit, in queue order, and tags the message with the purpose.
 """
 from __future__ import annotations
 
@@ -25,6 +32,7 @@ QUEUE = AUTO / "queue.json"
 LB_HIST = AUTO / "lb_history.csv"
 EXPS = ROOT / "EXPERIMENTS.md"
 DAILY_LIMIT = 5
+PURPOSES = ("hypothesis", "info", "daily-min")
 ME = "mins00"
 
 
@@ -45,24 +53,54 @@ def used_today(subs: list[dict]) -> int:
     return sum(s["date"].startswith(today) and "ERROR" not in s["status"] for s in subs)
 
 
+_NUM = re.compile(r"^\s*\*{0,2}([0-9]+\.[0-9]+)\*{0,2}")
+
+
+def _exp_matches(row_exp: str, key: str) -> bool:
+    """`key` (exp id from a submission message) followed by a non-alnum char or end of `row_exp`.
+    exp000 matches exp000 / exp000-sub, but exp015 never matches exp0150, and exp015-scorer2 never matches exp015."""
+    return re.match(re.escape(key) + r"(?![A-Za-z0-9])", row_exp) is not None
+
+
 def update_experiments(subs: list[dict]) -> list[str]:
-    """Fill `대기` LB cells of EXPERIMENTS.md rows whose exp id matches a scored submission."""
+    """Write Kaggle public scores into the LB cell of EXPERIMENTS.md rows whose exp id matches a submission.
+
+    - `대기` cells are filled.
+    - already-filled numeric cells are refreshed when Kaggle's current value differs (Kaggle rescoring);
+      the old value is kept in the cell as `(재채점 전 X)`.
+    - Rows whose exp id equals the key exactly win; otherwise rows `key-<suffix>` (e.g. exp000-sub).
+      Cells like `—` are never touched (CV-only rows).
+    """
     scored = {}
-    for s in subs:
+    for s in subs:  # newest first -> setdefault keeps the latest submission per exp id
         m = re.match(r"(exp\d+[\w-]*)", s["description"] or "")
         if m and s["publicScore"]:
-            scored.setdefault(m.group(1), s["publicScore"])
+            scored.setdefault(m.group(1).rstrip("-"), s["publicScore"])
     lines, changed = EXPS.read_text().splitlines(), []
+    rows = []  # (line index, exp id, cells)
     for i, line in enumerate(lines):
         cells = line.split("|")
-        if len(cells) < 7 or "대기" not in cells[5]:
+        if len(cells) < 7 or not re.match(r"\s*\d{4}-\d{2}-\d{2}", cells[1]):
             continue
-        exp = cells[2].strip()
-        key = next((k for k in scored if exp == k or exp.startswith(k + "-") or k.startswith(exp)), None)
-        if key:
-            cells[5] = f" **{scored[key]}** "
+        lb = cells[5]
+        if "대기" in lb or _NUM.match(lb):
+            rows.append((i, cells[2].strip(), cells))
+    for key, val in scored.items():
+        targets = [r for r in rows if r[1] == key] or [r for r in rows if _exp_matches(r[1], key)]
+        for i, exp, cells in targets:
+            lb = cells[5]
+            m = _NUM.match(lb)
+            if m is None:  # 대기
+                cells[5] = f" **{val}** "
+                changed.append(f"{exp} -> {val}")
+            elif abs(float(m.group(1)) - float(val)) > 1e-9:
+                rest = lb[m.end():].strip()
+                rest = re.sub(r"^\(재채점 전 [0-9.]+\)\s*", "", rest)
+                cells[5] = f" **{val}** (재채점 전 {m.group(1)}) {rest} ".replace("  ", " ")
+                changed.append(f"{exp} {m.group(1)} -> {val} (Kaggle 재채점)")
+            else:
+                continue
             lines[i] = "|".join(cells)
-            changed.append(f"{exp} -> {scored[key]}")
     if changed:
         EXPS.write_text("\n".join(lines) + "\n")
     return changed
@@ -126,12 +164,16 @@ def process_queue(subs: list[dict], dry: bool) -> list[str]:
             elif dry:
                 log.append(f"DRY-RUN would submit {item['exp']}")
             else:
+                msg = item["msg"]
+                purpose = item.get("purpose", "hypothesis")
+                if f"[{purpose}]" not in msg:
+                    msg = f"{msg} [{purpose}]"
                 kaggle("competitions", "submit", COMP, "-k", item["kernel"], "-v", str(item["version"]),
-                       "-f", item.get("file", "submission.csv"), "-m", item["msg"])
+                       "-f", item.get("file", "submission.csv"), "-m", msg)
                 item["state"] = "submitted"
                 item["submitted_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
                 left -= 1
-                log.append(f"SUBMITTED {item['exp']} ({item['kernel']} v{item['version']})")
+                log.append(f"SUBMITTED {item['exp']} [{purpose}] ({item['kernel']} v{item['version']})")
         else:
             log.append(f"WAIT {item['exp']}: {st}")
     save_queue(q)
@@ -146,7 +188,10 @@ def cmd_status(dry: bool) -> None:
     for l in process_queue(subs, dry) or ["(empty)"]:
         print("  ", l)
     subs = submissions()
-    print(f"== submissions used today (UTC): {used_today(subs)}/{DAILY_LIMIT}")
+    n_today = used_today(subs)
+    print(f"== submissions used today (UTC): {n_today}/{DAILY_LIMIT}")
+    if n_today == 0 and datetime.now(KST).hour >= 21:
+        print("   !! 오늘(UTC) 제출 0회 + 마지막 실행 시간대 → DIRECTIVES 2026-11-07 제출 정책 (3): daily-min 1회 제출")
     print("== latest submissions:")
     for s in subs[:6]:
         print(f"   {s['date'][:16]}  {s['status'].split('.')[-1]:<9} {s['publicScore'] or '-':>6}  {s['description'][:90]}")
@@ -160,10 +205,10 @@ def cmd_status(dry: bool) -> None:
 def cmd_enqueue(a: argparse.Namespace) -> None:
     AUTO.mkdir(exist_ok=True)
     q = load_queue()
-    q.append(dict(exp=a.exp, kernel=a.kernel, version=a.version, msg=a.msg, file=a.file, state="queued",
+    q.append(dict(exp=a.exp, kernel=a.kernel, version=a.version, msg=a.msg, file=a.file, purpose=a.purpose, state="queued",
                   queued_utc=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")))
     save_queue(q)
-    print("queued", a.exp, a.kernel, "v", a.version)
+    print("queued", a.exp, f"[{a.purpose}]", a.kernel, "v", a.version)
 
 
 KST = timezone(timedelta(hours=9))  # run timestamps in outputs/daily are local time
@@ -171,6 +216,9 @@ MECH_START = datetime(2026, 11, 5, tzinfo=timezone.utc)
 DEADLINE = datetime(2026, 12, 14, 23, 59, tzinfo=timezone.utc)
 CHECKPOINT = datetime(2026, 11, 15, tzinfo=timezone.utc)
 GPU_WEEKLY = 15.0
+PHASE_START = datetime(2026, 11, 4)  # current phase: public 0.480 fork base (exp014~). Older rows = different pipeline
+LB_NOISE = 0.016  # public ~124-130 molecules: ±0.016 is noise (DAILY.md step 2)
+SHORT_RUN_MIN = 30  # a run whose report appears < this many minutes after start is flagged (DAILY step 4)
 
 
 def _flag(level: str, name: str, msg: str) -> tuple[str, str, str]:
@@ -182,7 +230,11 @@ ORCA_AUTOMATION = "ecee5fe1-8447-437e-9dcd-077d584b1159"
 
 
 def _orca_runs(hours: float = 26.0) -> dict:
-    """Status counts of this competition's Orca automation runs scheduled in the last `hours` (empty on any error)."""
+    """Status counts of this competition's Orca automation runs scheduled in the last `hours` (empty on any error).
+
+    Orca does not expose a run end time, so each completed run is matched to the first
+    outputs/daily/report-*.md written within 4h after its start; run length = report mtime - startedAt.
+    No report -> `no_report`, length < SHORT_RUN_MIN -> `short` (both 🟨 in health)."""
     import json as _json
     import subprocess
     import time as _time
@@ -192,14 +244,48 @@ def _orca_runs(hours: float = 26.0) -> dict:
         runs = _json.loads(r.stdout)["result"]["runs"]
     except Exception as e:  # noqa: BLE001 - health must never crash
         return {"error": type(e).__name__}
-    cut = (_time.time() - hours * 3600) * 1000
+    dd = ROOT / "outputs/daily"
+    rep_ts = sorted(p.stat().st_mtime for p in dd.glob("report-*.md")) if dd.exists() else []
+    now = _time.time()
+    cut = (now - hours * 3600) * 1000
     out: dict = {}
     for x in runs:
         if (x.get("scheduledFor") or 0) >= cut:
             st = str(x.get("status"))
             key = "failed" if st in ("failed", "error", "skipped", "missed", "cancelled") else st
             out[key] = out.get(key, 0) + 1
+            t0 = (x.get("startedAt") or x.get("scheduledFor") or 0) / 1000
+            if key == "completed" and t0:
+                rep = next((t for t in rep_ts if t0 <= t <= t0 + 4 * 3600), None)
+                tag = datetime.fromtimestamp(t0, KST).strftime("%m-%d %H:%M")
+                if rep is None:
+                    if now - t0 > 4 * 3600:
+                        out.setdefault("no_report", []).append(tag)
+                else:
+                    mins = (rep - t0) / 60
+                    out.setdefault("len_min", []).append(f"{tag} {mins:.0f}m")
+                    if mins < SHORT_RUN_MIN:
+                        out.setdefault("short", []).append(tag)
     return out
+
+
+def _claude_auth() -> tuple[str, str]:
+    """(level, message) from `claude auth status` loginExpiresAt. Never calls `claude -p`."""
+    try:
+        r = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, timeout=30)
+        info = json.loads(r.stdout)
+    except Exception as e:  # noqa: BLE001
+        return "yellow", f"claude auth status 확인 실패 ({type(e).__name__})"
+    if not info.get("loggedIn"):
+        return "red", "claude 로그인 안 됨 → 자동 실행이 실패함, 사용자 재로그인 필요"
+    exp = info.get("loginExpiresAt")
+    if not exp:
+        return "green", "로그인됨 (만료 시각 정보 없음)"
+    left = datetime.fromisoformat(exp.replace("Z", "+00:00")) - datetime.now(timezone.utc)
+    days = left.total_seconds() / 86400
+    lvl = "red" if days < 2 else "yellow" if days < 7 else "green"
+    return lvl, f"로그인 만료 {exp[:16]}Z ({days:.1f}일 남음)" + (" → 사용자 재로그인 필요" if lvl != "green" else "")
+
 
 def cmd_health() -> None:
     """Is the loop (directives -> experiments -> submissions -> pipeline gains) actually turning?"""
@@ -254,7 +340,18 @@ def cmd_health() -> None:
     orca = _orca_runs()
     if orca.get("failed"):
         lvl = "red"
+    elif (orca.get("no_report") or orca.get("short")) and lvl == "green":
+        lvl = "yellow"  # completed but no report / shorter than SHORT_RUN_MIN (no long local job harvested/started?)
     out.append(_flag(lvl, "자동 실행", f"최근 26시간 리포트 {len(recent)}개 (기대 2), 문제 로그 {bad}, 최근 실패 {fails}, Orca {orca}"))
+
+    lvl, msg = _claude_auth()
+    out.append(_flag(lvl, "인증", msg))
+
+    # 5b. today's submission minimum (DIRECTIVES 2026-11-07 submission policy (3))
+    n_today = used_today(subs)
+    late = datetime.now(KST).hour >= 21
+    out.append(_flag("yellow" if n_today == 0 and late else "green", "오늘 제출",
+                     f"오늘(UTC) {n_today}/{DAILY_LIMIT}회" + (" → 이번 실행에서 daily-min 1회 필요" if n_today == 0 and late else "")))
 
     # 6. outcome: score / rank trend
     if LB_HIST.exists():
@@ -270,27 +367,31 @@ def cmd_health() -> None:
     recent_lb = [(s["description"][:40], s["publicScore"]) for s, t in zip(subs, dates) if hrs(t) <= 14 * 24 and s["publicScore"]]
     out.append(_flag("green", "최근 LB", f"{recent_lb[:8]}"))
 
-    # 6b. CV<->LB direction: every submission is CV-pass by rule, so an LB below the best
-    # earlier LB (within 14 days) is a direction mismatch. 2+ of the last 3 -> suspect the CV harness.
+    # 6b. CV<->LB direction (current phase only = public 0.480 fork base, since PHASE_START).
+    # Public LB has ~124-130 molecules -> differences within LB_NOISE of the best earlier LB are noise and
+    # count as consistent. An LB more than LB_NOISE below the best earlier LB is a mismatch.
+    # 2+ of the last 3 -> suspect the CV harness.
     scored = []
     for line in EXPS.read_text().splitlines():
         c = [x.strip() for x in line.strip().strip("|").split("|")]
         if len(c) >= 5 and re.fullmatch(r"exp\d+(-\S+)?", c[1]) and re.fullmatch(r"\*{0,2}[0-9.]+\*{0,2}", c[4].split()[0] if c[4] else ""):
             try:
-                scored.append((datetime.strptime(c[0], "%Y-%m-%d"), c[1], float(c[4].split()[0].strip("*"))))
+                dt = datetime.strptime(c[0], "%Y-%m-%d")
+                if dt >= PHASE_START:
+                    scored.append((dt, c[1], float(c[4].split()[0].strip("*"))))
             except ValueError:
                 pass
     checks = []
     for i, (d, e, lb) in enumerate(scored):
-        prior = [s for s in scored[:i] if timedelta(0) <= d - s[0] <= timedelta(days=14)]
+        prior = scored[:i]
         if prior:
             best = max(prior, key=lambda s: s[2])
-            checks.append((e, lb, best[1], best[2], lb >= best[2]))
+            checks.append((e, lb, best[1], best[2], lb >= best[2] - LB_NOISE))
     last = checks[-3:]
     miss = [c for c in last if not c[4]]
     lvl = "red" if len(miss) >= 2 else "yellow" if miss else "green"
-    out.append(_flag(lvl, "CV↔LB", f"최근 {len(last)}개 중 LB 가 기준 아래 {len(miss)}개: "
-                     + ", ".join(f"{e} {lb:.3f} vs {be} {bl:.3f}" for e, lb, be, bl, _ in last)
+    out.append(_flag(lvl, "CV↔LB", f"{PHASE_START:%m-%d} 이후 최근 {len(last)}개 중 LB 가 기준−{LB_NOISE} 아래 {len(miss)}개: "
+                     + (", ".join(f"{e} {lb:.3f} vs {be} {bl:.3f}" for e, lb, be, bl, _ in last) or "비교 대상 없음")
                      + (" → CV 하네스 점검을 QUEUE 맨 위로" if lvl == "red" else "")))
 
     # 7. GPU budget
@@ -334,6 +435,8 @@ def main() -> None:
     e.add_argument("--exp", required=True)
     e.add_argument("--msg", required=True)
     e.add_argument("--file", default="submission.csv")
+    e.add_argument("--purpose", required=True, choices=PURPOSES,
+                   help="hypothesis: 최종 리스트 Δ 통과분 / info: 정보 가치 제출 / daily-min: 그날 최소 1회")
     a = p.parse_args()
     if a.cmd == "status":
         cmd_status(a.dry_run)

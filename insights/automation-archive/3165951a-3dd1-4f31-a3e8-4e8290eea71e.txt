@@ -1,0 +1,21 @@
+id: 3165951a-3dd1-4f31-a3e8-4e8290eea71e
+name: kaggle 인사이트 큐레이터
+provider: claude
+enabled: false
+schedule: Mondays at 10:00 AM
+rrule: 0 10 * * 1
+precheck: bash scripts/orca-cleanup.sh (timeout 60s)
+nextRunAt: 2026-11-16T01:00:00.000Z
+runProjectId: github:minseongs/kaggle
+runHostId: local
+projectHostSetupId: 6d755057-3402-425f-ab37-04285c486b8e
+runRepoId: 6d755057-3402-425f-ab37-04285c486b8e
+runPath: /Users/minseong/project/kaggle
+legacyRepoId: 6d755057-3402-425f-ab37-04285c486b8e
+workspaceMode: existing
+workspaceId: 6d755057-3402-425f-ab37-04285c486b8e::/Users/minseong/project/kaggle
+baseBranch: null
+reuseSession: false
+target: local:local
+host: self
+prompt: Kaggle 모노레포 주간 인사이트 큐레이션이다. `insights/CURATOR.md` 를 읽고 그 절차를 그대로 따른다. `insights/` 밖의 파일은 고치지 않고, git 커밋은 하지 않는다. 끝나면 마지막 메시지에 변경 요약(추가·승격·강등·삭제 ID와 이유, 공통화 후보, 사람 할 일)을 한국어 5줄 이내로 남긴다.

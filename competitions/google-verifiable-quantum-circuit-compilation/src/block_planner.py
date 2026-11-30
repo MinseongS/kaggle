@@ -12,6 +12,7 @@ bit7 은 회로에서 bit6 과 helper(gauge) 로 처리 (emitter 담당).
 from __future__ import annotations
 import itertools, random
 import numpy as np
+from loader_tensor import NH
 
 
 # ---------- GF(2) bitset linear algebra ----------
@@ -65,7 +66,7 @@ def popc(x): return bin(x).count("1")
 
 
 # ---------- planner ----------
-def plan(T, hard, blocks, edges_mult=None, seed=0, tries=200, log=print, extra=None, intra=False, ncols=76, boost=0):
+def plan(T, hard, blocks, edges_mult=None, seed=0, tries=200, log=print, extra=None, intra=False, ncols=None, boost=0):
     """T: (15, 76, n) uint8 mixed 텐서 (dc 열 h=75 는 low>=4 행 자유, 호출자가 넘긴 값 무시 가능).
     hard: 하드 출력 인덱스 리스트 (길이 no). blocks: 5개의 low 행 인덱스(0..14) 3-튜플.
     반환: products = [(li_block, u_i_rows(list of low idx), lj_block, u_j_rows, f_hard(int over hard)), ...] 와
@@ -76,10 +77,10 @@ def plan(T, hard, blocks, edges_mult=None, seed=0, tries=200, log=print, extra=N
     W = []; Wperp = []
     for B in blocks:
         cols = []
-        for h in range(ncols):
+        for h in range(ncols or NH):
             v = 0
             for r, li in enumerate(B):
-                if h == 75 and li >= 3: continue  # don't care (주소 >= 1220) -> 0 으로 둔다
+                if h == NH - 1 and li >= 3: continue  # don't care (주소 >= 1220) -> 0 으로 둔다
                 for oi, o in enumerate(hard):
                     if T[li, h, o]: v |= 1 << (r * no + oi)
             cols.append(v)

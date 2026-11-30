@@ -1,0 +1,24 @@
+{
+ "id": "mins00/ntl-glmlik-train",
+ "title": "ntl-glmlik-train",
+ "code_file": "ntl-glmlik-train.ipynb",
+ "language": "python",
+ "kernel_type": "notebook",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_tpu": false,
+ "enable_internet": false,
+ "dataset_sources": [
+  "jamesliebel/glm53-iq3xxs-segs-a-mirror",
+  "jamesliebel/glm53-iq3xxs-segs-b-mirror",
+  "jamesliebel/glm53-flash-iq3xxs-segs-mirror"
+ ],
+ "kernel_sources": [
+  "estopadilla/ntl-glm-likelihood-train"
+ ],
+ "competition_sources": [
+  "name-that-llm"
+ ],
+ "model_sources": [],
+ "machine_shape": "NvidiaTeslaT4"
+}

@@ -9,12 +9,10 @@ https://www.kaggle.com/competitions/google-verifiable-quantum-circuit-compilatio
 | 마감 | 2027-01-20 23:59 UTC (엔트리·병합 01-13) |
 | 제출 형식 | 파일 제출 (zip: invsqrt.kmb, dqi.kmb, dfthcsos/angle_k_*.kmb + submission.npz). 채점 ~45분. 5회/일, 최종 2개 |
 | 메달 지급 | 예 (Featured, $150k) |
-| 팀 수 / 메달 컷 (11/03 public) | 2162팀 / 금(~14위) ~26.0, 은(~108위) 24.43. 1위 28.83, 중앙값 23.14 |
-| Best CV / LB | 24.94093 / 24.94093 (2026-11-06 19:10 auto-harvest, 11-07 08:31 기준 315/2507, 은 컷 24.96481). 주의: 11-07 07:14 제출은 로컬 24.94136 / LB 24.87108 (dqi 가 비공개 salt 에서 2샷 실패) (CV = 로컬 verifier, salt 없음) |
+| 팀 수 / 메달 컷 (11-14 19:05) | 3024팀 / 금 28.04, 은 27.297, 1위 29.91 |
+| Best CV / LB | LB **27.29699** (11-14, 255위, 은 컷 −0.0004), 로컬 27.25534. 공개 조합만 (invsqrt alexchilton 77c42b9 / dqi orecord b95341b / dfthcsos heliosli 26615a2). 자체 회로 0. CV = 로컬 공식 verifier (dqi 는 salt 4개 최악, LB 확인 dqi 우선) |
+| 제출 운영 | DIRECTIVES 현재 규칙 5: 자체 가설 회로 > 공개 조합 기준점 (harvest 자동) > 그날 0개면 현재 best 1회 |
 
-## 참고한 과거 솔루션
--
+상태: 2026-11-30 포기 (회고: insights/postmortems/google-verifiable-quantum-circuit-compilation.md)
 
-## 현재 계획
-- 로컬 환경: PyPI `kickmix` 1.0.0 (macOS arm64 wheel 있음). GPU 불필요, CPU 코어가 탐색 속도 결정
-- 1) sample_submission 을 로컬 verifier 로 검증해 1.0 재현 2) 최고 공개 노트북의 과제별 점수 분해 3) 개선 여지 큰 과제에 에이전트 탐색 집중
+방향·가설은 `HYPOTHESES.md` (4절), 지시는 `DIRECTIVES.md`. 로컬 환경: PyPI `kickmix` 1.0.0, CPU 전용.

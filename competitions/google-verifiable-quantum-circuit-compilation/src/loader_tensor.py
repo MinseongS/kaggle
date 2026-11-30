@@ -1,9 +1,12 @@
 """chem angle loader 의 mixed ANF 텐서 (low 4비트 x high 7비트 x 출력 35비트) 계산 유틸.
 도메인 [0,1220) 은 부분집합 순서의 down-set 이라 ANF 계수가 m<1220 에서 잘 정의된다."""
 import numpy as np
-A = 1220
+import os
+A = int(os.environ.get('VQCC_A', '1220'))
+NH = (A - 1) // 16  # high 단항식 수 (1220->76, 1156->72); A%16==4 일 때 마지막 high 블록은 low<=3 만 유효
+assert A % 16 == 4, 'tail block structure assumes A%16==4'
 LOWM = list(range(1, 16))                 # low 단항식 (공집합 제외)
-HIGHM = [h for h in range(1, 77)]         # high 단항식 h (주소 비트 4..10), h*16 < 1220
+HIGHM = [h for h in range(1, NH + 1)]         # high 단항식 h (주소 비트 4..10), h*16 < 1220
 def anf_bits(vals):
     """vals: (A, n) uint8 0/1 -> ANF 계수 (A, n), 길이 A 의 down-set 위 Möbius."""
     out = vals.copy().astype(np.uint8)
@@ -22,7 +25,7 @@ def mixed_tensor(bits):
     """bits (A,n) -> T (15, 76, n) mixed coeffs, dc (15,76) bool don't-care mask, pure coefficients dict"""
     c = anf_bits(bits)
     n = bits.shape[1]
-    T = np.zeros((15, 76, n), np.uint8); dc = np.zeros((15, 76), bool)
+    T = np.zeros((15, NH, n), np.uint8); dc = np.zeros((15, NH), bool)
     for li, L in enumerate(LOWM):
         for hi, h in enumerate(HIGHM):
             m = h * 16 + L
