@@ -1,0 +1,14 @@
+[project]
+name = "comp-santa-2026"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "kkit",
+    "sympy>=1.14.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+kkit = { path = "../../libs/kkit", editable = true }
