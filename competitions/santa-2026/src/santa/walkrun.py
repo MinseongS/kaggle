@@ -15,7 +15,7 @@ def main():
     ap.add_argument('--secs', type=float, default=10); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--ids', default=''); ap.add_argument('--n', type=int, default=0)
     ap.add_argument('--jobs', type=int, default=12); ap.add_argument('--puzzles', default='data/puzzles.csv')
-    ap.add_argument('--bin', default='bin/walk')
+    ap.add_argument('--bin', default='bin/walk'); ap.add_argument('--args', default='')
     a = ap.parse_args()
     P = load_puzzles(a.puzzles); init = load_progs(a.init)
     ids = a.ids.split(',') if a.ids else sorted(P)
@@ -23,7 +23,7 @@ def main():
     def run(k_ch):
         k, ch = k_ch
         inp = ''.join(to_line(i, P[i]) + '\n' + f"{len(init[i])} " + ' '.join(f'{o} {x} {y} {z}' for o, x, y, z in init[i]) + '\n' for i in ch)
-        r = subprocess.run([a.bin, str(a.secs), str(a.seed + k)], input=inp, capture_output=True, text=True)
+        r = subprocess.run([a.bin, str(a.secs), str(a.seed + k)] + a.args.split(), input=inp, capture_output=True, text=True)
         if r.returncode: raise RuntimeError(r.stderr[-2000:])
         return [parse(l) for l in r.stdout.splitlines() if l.strip()]
     chunks = [(k, ids[k::a.jobs]) for k in range(a.jobs)]
