@@ -11,8 +11,8 @@
 0. `date` 로 시각 확인. `DIRECTIVES.md`, `HYPOTHESES.md`, `EXPERIMENTS.md` 끝 20줄, `automation/daily_log.md` 끝 3블록 읽기.
 1. `bash scripts/daily.sh` — 공개 바닥 갱신 → 자체 결과(`outputs/own/*.csv`)와 머지 → 이전 제출보다 좋으면 제출 → LB 기록·투영.
 2. 공개 동향 점검 (I-21): 바닥이 전 실행 대비 크게(≥300) 줄었으면 `kaggle kernels list --competition santa-2026 --sort-by dateRun` 로 새 기법을 확인해 `research/02-...md` 끝에 3줄 이내 추가 (기법 베끼기 목적 아님, 우리 가설 재점검용).
-3. 엔진 작업: `HYPOTHESES.md` 최우선 활성 가설의 다음 마일스톤을 진행 (I-18: 큰 가설은 승인 다음 실행에 M0 착수). 실험 하나에 변경점 하나.
-4. 남는 시간은 연산: 최신 자체 엔진을 `outputs/best.csv` 출발로 우선순위 퍼즐(최근 개선 신선도 높은 것, 큰 퍼즐)에 돌려 결과를 `outputs/own/<exp>.csv` 로 저장 → 다시 `bash scripts/daily.sh` (개선 시 즉시 제출).
+3. 기반·가설 작업 (`HYPOTHESES.md` '활성 트랙' 우선순위 E > A > C > D): 먼저 `research/engine/PLAN.md` 의 "다음 단계"를 읽고 이어서 한다. 이번 실행이 끝나기 전에 PLAN.md 에 진행 상황과 다음 단계를 다시 적는다. 체크포인트 날짜(E1 12-08, E2 12-12)를 넘겼는데 기준에 못 미치면 리포트 맨 위에 적고 사용자 판단을 요청한다. 한 실행에 끝나는 작은 일만 고르지 않는다.
+4. 연산: 트랙 C 상주 러너(`scripts/farm.sh`)가 있으면 살아 있는지, CPU 를 쓰고 있는지, `outputs/own/farm-*.csv` 가 갱신되는지 확인하고, 죽어 있으면 다시 띄운다. 러너가 아직 없으면(E1 이전) 이 단계는 생략한다. 이어서 `bash scripts/daily.sh` 를 다시 돌린다 (개선 시 즉시 제출).
 5. `EXPERIMENTS.md` 한 줄 기록 (날짜 | exp | 변경점 | 로컬 점수/자체 이득 | LB | 메모), `HYPOTHESES.md` 판정 갱신.
-6. 리포트 `outputs/daily/report-<TS>.md`: 현재 LB·순위, #1/금/은/동 컷과 마감 투영, 자체 이득(바닥 대비), 오늘 실험, 다음 할 일.
+6. 리포트 `outputs/daily/report-<TS>.md`: 현재 LB·순위, #1/금/은/동 컷과 마감 투영, **컷−바닥 갭(동/은/금/#1)**, 자체 이득(바닥 대비), 트랙별 진행(E 회수율, A 산출물, C 러너 상태·CPU-h), 다음 할 일.
 7. git commit (data/outputs 제외) & push.
