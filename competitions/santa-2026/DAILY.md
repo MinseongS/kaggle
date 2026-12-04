@@ -15,4 +15,5 @@
 4. 연산: 트랙 C 상주 러너(`scripts/farm.sh`)가 있으면 살아 있는지, CPU 를 쓰고 있는지, `outputs/own/farm-*.csv` 가 갱신되는지 확인하고, 죽어 있으면 다시 띄운다. 러너가 아직 없으면(E1 이전) 이 단계는 생략한다. 이어서 `bash scripts/daily.sh` 를 다시 돌린다 (개선 시 즉시 제출).
 5. `EXPERIMENTS.md` 한 줄 기록 (날짜 | exp | 변경점 | 로컬 점수/자체 이득 | LB | 메모), `HYPOTHESES.md` 판정 갱신.
 6. 리포트 `outputs/daily/report-<TS>.md`: 현재 LB·순위, #1/금/은/동 컷과 마감 투영, **컷−바닥 갭(동/은/금/#1)**, 자체 이득(바닥 대비), 트랙별 진행(E 회수율, A 산출물, C 러너 상태·CPU-h), 다음 할 일.
+6b. 21:00 실행에서만 `research/RETRO.md` 에 오늘 블록(5줄)을 추가한다. 전략은 바꾸지 않는다. 일요일 21:00 실행은 `outputs/weekly/summary-<날짜>.md` 도 만든다: 7일간 자체 이득·컷−바닥 갭 표, 트랙별 진행, CPU-h, 실행 누락·실패 목록. 리포트 맨 위에는 "주간 점검 필요 (REVIEW.md)"라고 적는다. 체크포인트 날(12-08, 12-12)에도 같은 문구를 적는다.
 7. git commit (data/outputs 제외) & push.
