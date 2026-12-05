@@ -35,3 +35,7 @@
 | 2026-12-05 | e021 | E0 벤치 하네스 `src/santa/bench.py` + 고정 세트(recov 48퍼즐 갭 566, redisc 48쌍 갭 62), walk v1 기준선 60s×2 | recov 2.7% / redisc 1.6% | — | 기준선 0% 아님(walk v1 도 소량 회수). 기록 `research/engine/BENCH.md` |
 | 2026-12-05 | e022 | A1 1차 `research/engine/a1_pairs.py`: 공개 개선 쌍 분해 (near 825, big 954) | near 쌍도 제거 47.7/추가 46.4 값 | — | ≤10값 변화 6%, 다수 순수 knockout → 평탄 표류 + 집합 knockout 필요 |
 | 2026-12-05 | e023 | E1 vwalk v0 `cpp/vwalk.cpp` (집합 상태, 전체 대안 유도 테이블, Horn 폐포 knockout, ADD/DROP+수리/KICK, Metropolis) | 60s×2: recov 1.6% / redisc 8.9% (도달 6/48) | — | walk v1 대비 redisc 5.6배, recov 는 더 낮음(1.6 vs 2.7). 추가값 knockout 보호 버그 수정 후. near-miss·threshold 모드 10s 열세 |
+| 2026-12-05 | s010 | 공개 바닥 갱신 125,184 자동 제출 (21:00 실행 1차) | 125,184 | 125,184 (494위/4,541) | 자체 기여 0. 바닥 −28 (I-21 미해당) |
+| 2026-12-05 | e024 | E1 vwalk v1: 비트 병렬 배제 폐포 knockout(64후보/패스) + undo 저널(Set 복사 제거) | 60s×2: recov 4.3% / redisc 9.7% (도달 6/48) | — | 반복 6–7배. 10s 개발 벤치는 v0 와 동일 → 이득은 60s 에서만 소폭 |
+| 2026-12-05 | e025 | vwalk 갇힘 진단 + 변형 (Rebuild 정확 1/2-new, tabu, 온도, KICK/전체 slack 보호+best 재시작), recov 10s 시드1 | 대조 13/566 → 변형 전부 ≤14 | — | 시작 값 85–87% 불변(5s≈60s). slack 보호는 교체율 70%대로 올리나 이득 0–1. 인자로 남기고 기본 off |
+| 2026-12-05 | s011 | 공개 바닥 갱신 125,183 자동 제출 (21:00 실행 2차) | 125,183 | 반영 대기 (직전 125,184 / 494위) | 자체 기여 0 |
