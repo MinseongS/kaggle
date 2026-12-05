@@ -25,11 +25,12 @@
 
 ## 활성 트랙 (병행, 우선순위 E > A > C > D)
 - **E — 자체 엔진 `cpp/vwalk.cpp` (기존 H1, 장기 인프라)**. 실행 2회 예산 규칙 대신 **날짜 체크포인트**로 관리. 세션이 바뀌어도 이어지도록 진행 상태·다음 단계를 `research/engine/PLAN.md` 에 유지.
+  - **E0 완료 (12-05 09시)**: walk v1 기준선 recov 2.7% / redisc 1.6%. vwalk v0(집합+정확 knockout) 작성, 개발 벤치 redisc 8.1%. 상세 `research/engine/PLAN.md`, `BENCH.md`.
   - E0 (~12-05): 벤치 하네스 `src/santa/bench.py`. ① 회수율: `outputs/frontier_20nov.csv` 출발 고정 48퍼즐 × 고정 CPU(퍼즐당 60s × 시드 2)에서 같은 퍼즐의 현재 바닥 이득 중 회수한 비율. ② 재발견: `data/pub/santa-2026-frontier-history-pool/history_changes.csv` 개선 쌍의 before 에서 after 길이 이하 도달 비율. 기준선 walk v1 = 0%.
   - E1 (~12-08): 상태=값집합 + 집합 전체 합/차/곱/몫 pair table, rebuild(값+전용 cone 제거 → 1–4 새 값, `A·B±R` near-miss), 성장/붕괴 annealing, 후보마다 증분 48레지 순서 검사(순서를 값과 함께 유지, H4 교훈). **회수율 ≥30%**.
   - E2 (~12-12): 회수율 ≥60%, 처리량(ns/이동) 측정. **12-12 에 30% 미만이면 중단하고 사용자에게 보고**해 노선을 재검토한다 (조용히 계속하지 않는다).
   - 공개 엔진 코드는 읽기만 하고 실행하지 않는다. 설계 출처는 `research/engine/PLAN.md` 에 표기.
-- **A — 이득 출처 분석 (E 와 병행, 연산 적음)**.
+- **A — 이득 출처 분석 (E 와 병행, 연산 적음)**. A1 1차(12-05): 공개 −1 은 국소 이동이 아니라 값 ~40% 교체(사슬형 새 값 62%)의 표류 결과, ≤10값 변화는 6%이고 그중 다수가 순수 knockout → E1 은 싼 평탄 이동 + 집합 knockout 이 핵심.
   - A1: `history_changes.csv`·`pool_programs.csv` 의 개선 쌍(before→after)을 분해한다. 바뀐 값의 역할(toolkit 상수/공유 중간값/타깃 마감식), 연산 패턴, 깊이, 레지 peak 변화, 퍼즐 가족별 차이. 공개 요약(값 23–36개 교체, 새 값 87%, 작은 상수 78%)보다 한 단계 아래 "어떤 이동이 1을 줄였나"까지 본다. 산출: E1 이동 설계에 넣을 이동 목록 + D 가설 재료.
   - A2: 퍼즐별 갭 대시보드 `outputs/gap.csv`. bit 효율(Σlog2 타깃 / 명령), 가족 추정, 크기, 레지 peak, 최근 변경 시각, basin 단일성. → C 의 우선순위, D 의 대상 선정에 쓴다.
 - **C — 상시 연산 (E1 ≥30% 달성 즉시)**. 세션과 무관한 상주 러너 `scripts/farm.sh`(nohup/launchd, M4 10코어)를 만들고 자동 세션은 상태 확인만 한다. 퍼즐 우선순위 = 직전 바닥 대비 바뀐 퍼즐(신선, 공개 관측상 수율 ~9×) > A2 갭 큰 퍼즐. 결과는 `outputs/own/farm-*.csv` → daily.sh 머지. 그 다음 Kaggle CPU 노트북 팜(동시 세션 수·실행 시간 한도는 착수 때 확인).

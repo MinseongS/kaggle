@@ -31,3 +31,7 @@
 | 2026-12-04 | e019 | H4 M0b 직접 순서 SA (윈도 삽입 + 유도식 교체, `cpp/regsched2.cpp`) + 프론티어 순서 시드(`src/santa/regseed.py`), 재계산 있는 유일 퍼즐 0470(240, 고유 239) × 10시드 × 120s | 이득 0 (peak 49, 초과 12스텝) | — | 프론티어 1000퍼즐 중 재계산 있는 건 0470 1개뿐(1 instr). 단일 노드 윈도 이동으로는 49 병목 구간 못 깸 |
 | 2026-12-04 | s008 | 공개 바닥 갱신 125,221 자동 제출 (21:00 실행) | 125,221 | 반영 대기 (직전 LB 125,225 / 777위/4,403) | 자체 기여 0. 바닥 −4 (I-21 미해당) |
 | 2026-12-04 | e020 | H4 M1 창 정확 수리 (`cpp/regexact.cpp`: 과다 구간±pad 창의 모든 순서+유도식 DFS, (C,L) 메모, 명시 drop) + `src/santa/regfix.py` (시드 없는 regsched2 60–120s → regexact pad 0/4/8/16/32 × 60–120s) | 보정 0/6, 벽 0/4 | — | 보정 6퍼즐(48 이미 맞음) SA peak 57–66, 벽 59–68 → 과다 구간이 너무 넓어 TIMEOUT/INFEASIBLE. H4 기각, H5 최우선 |
+| 2026-12-05 | s009 | 공개 바닥 갱신 125,212 자동 제출 (09:00 실행) | 125,212 | 반영 대기 (직전 LB 125,221 / 826위/4,461) | 자체 기여 0. 바닥 −9 (I-21 미해당) |
+| 2026-12-05 | e021 | E0 벤치 하네스 `src/santa/bench.py` + 고정 세트(recov 48퍼즐 갭 566, redisc 48쌍 갭 62), walk v1 기준선 60s×2 | recov 2.7% / redisc 1.6% | — | 기준선 0% 아님(walk v1 도 소량 회수). 기록 `research/engine/BENCH.md` |
+| 2026-12-05 | e022 | A1 1차 `research/engine/a1_pairs.py`: 공개 개선 쌍 분해 (near 825, big 954) | near 쌍도 제거 47.7/추가 46.4 값 | — | ≤10값 변화 6%, 다수 순수 knockout → 평탄 표류 + 집합 knockout 필요 |
+| 2026-12-05 | e023 | E1 vwalk v0 `cpp/vwalk.cpp` (집합 상태, 전체 대안 유도 테이블, Horn 폐포 knockout, ADD/DROP+수리/KICK, Metropolis) | 60s×2: recov 1.6% / redisc 8.9% (도달 6/48) | — | walk v1 대비 redisc 5.6배, recov 는 더 낮음(1.6 vs 2.7). 추가값 knockout 보호 버그 수정 후. near-miss·threshold 모드 10s 열세 |
