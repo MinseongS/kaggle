@@ -27,6 +27,7 @@
 - **E — 자체 엔진 `cpp/vwalk.cpp` (기존 H1, 장기 인프라)**. 실행 2회 예산 규칙 대신 **날짜 체크포인트**로 관리. 세션이 바뀌어도 이어지도록 진행 상태·다음 단계를 `research/engine/PLAN.md` 에 유지.
   - **E0 완료 (12-05 09시)**: walk v1 기준선 recov 2.7% / redisc 1.6%. vwalk v0(집합+정확 knockout) 작성, 개발 벤치 redisc 8.1%. 상세 `research/engine/PLAN.md`, `BENCH.md`.
   - **E1 진행 (12-05 21시)**: vwalk v1 처리량 6–7배(비트 병렬 knockout, undo 저널), 60s×2 recov 4.3% / redisc 9.7%. 회수율은 처리량으로 안 오름 — 시작 값 85–87% 불변의 **갇힘**이 병목. Rebuild/tabu/온도/slack 보호 변형 모두 대조군 이하(인자로 남김). 다음: 뼈대 값 겨냥 대체 이동(사용처 전부에 대안 helper 를 최소 커버로 붙이고 제거).
+  - **E1 진행 (12-06 11시)**: TARGETED-REPLACE 이동(뼈대 값 v 제거 + 손실 값 전체를 1-new helper 탐욕 커버) — 10s 개발 벤치 recov 대조 10–13 → 22–31/566 (2–3배), 갇힘 kept 87→82%. 공식 60s×2 진행 중(Mac 수면으로 지연). 30% 까지는 여전히 큰 격차.
   - E0 (~12-05): 벤치 하네스 `src/santa/bench.py`. ① 회수율: `outputs/frontier_20nov.csv` 출발 고정 48퍼즐 × 고정 CPU(퍼즐당 60s × 시드 2)에서 같은 퍼즐의 현재 바닥 이득 중 회수한 비율. ② 재발견: `data/pub/santa-2026-frontier-history-pool/history_changes.csv` 개선 쌍의 before 에서 after 길이 이하 도달 비율. 기준선 walk v1 = 0%.
   - E1 (~12-08): 상태=값집합 + 집합 전체 합/차/곱/몫 pair table, rebuild(값+전용 cone 제거 → 1–4 새 값, `A·B±R` near-miss), 성장/붕괴 annealing, 후보마다 증분 48레지 순서 검사(순서를 값과 함께 유지, H4 교훈). **회수율 ≥30%**.
   - E2 (~12-12): 회수율 ≥60%, 처리량(ns/이동) 측정. **12-12 에 30% 미만이면 중단하고 사용자에게 보고**해 노선을 재검토한다 (조용히 계속하지 않는다).

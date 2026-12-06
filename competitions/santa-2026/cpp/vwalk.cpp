@@ -17,6 +17,8 @@
 //   rebuildPct (exact 1-new / additive 2-new re-derivation over the P1 table), tabu (no re-adding recently removed
 //   values), klife (protect added values for klife accepts; slackAll=1 for every added value, restart from best set
 //   when slack reaches cap).
+// v2 (12-06): TARGETED-REPLACE move (args 10 trPct, 11 maxHelpers, 12 chain): drop a shared value, greedy set cover
+//   of the values that lose generability with 1-new helpers. 10s dev bench recov ~2-3x over v1. Default off until 60s bench.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -312,13 +314,13 @@ static bool nearMiss(const Set &S, int y, const std::vector<int> &al, int tries,
 
 // ---------- REBUILD (triwalk-style, own implementation) ----------
 // P1 = every value one op away from the generated set G (open-addressing hash, 0 = empty).
-static std::vector<u64> HT; static int HB = 0; static size_t HM = 0;
+static std::vector<u64> HT; static int HB = 0; static size_t HM = 0, HN = 0;
 static inline size_t hpos(u64 v) { return (size_t)((v * 0x9E3779B97F4A7C15ULL) >> (64 - HB)); }
-static inline void htIns(u64 v) { size_t h = hpos(v); while (HT[h] && HT[h] != v) h = (h + 1) & HM; HT[h] = v; }
+static inline void htIns(u64 v) { if (HN * 4 > HM * 3) return; size_t h = hpos(v); while (HT[h] && HT[h] != v) h = (h + 1) & HM; if (!HT[h]) HN++; HT[h] = v; }  // load-capped (chained inserts)
 static inline bool htHas(u64 v) { size_t h = hpos(v); while (HT[h]) { if (HT[h] == v) return true; h = (h + 1) & HM; } return false; }
-static void buildP1(const Set &S, const std::vector<int> &G) {
-    size_t need = 3 * G.size() * G.size() + 64; HB = 4; while (((size_t)1 << HB) < 2 * need) HB++;
-    HM = ((size_t)1 << HB) - 1; HT.assign(HM + 1, 0);
+static void buildP1(const Set &S, const std::vector<int> &G, size_t minN = 0) {
+    size_t gn = std::max(G.size(), minN), need = 3 * gn * gn + 64; HB = 4; while (((size_t)1 << HB) < 2 * need) HB++;
+    HM = ((size_t)1 << HB) - 1; HT.assign(HM + 1, 0); HN = 0;
     for (size_t x = 0; x < G.size(); x++) {
         u64 a = S.N[G[x]].v, o;
         for (size_t y = x; y < G.size(); y++) {
@@ -364,13 +366,69 @@ static bool rebuildMove(Set &S, int x, std::vector<int> &added) {
     return closure(S, -1);
 }
 
+
+// ---------- TARGETED-REPLACE (own, 12-06): drop a shared backbone value v and re-cover everything that loses
+// generability with a greedy set cover of 1-new helpers z (z in P1(G\v), z o w = y, w in G\v). Net = |H| - 1 - knocked.
+static long TR_TRY = 0, TR_OK = 0, TR_H = 0;
+static int TRMAXH = 6, TRCHAIN = 0;
+static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
+    // pick v: non-target alive value referenced by >= 2 alive users
+    int v = -1;
+    for (int t = 0; t < 30 && v < 0; t++) {
+        int x = nonStart[rng() % nonStart.size()]; if (S.N[x].target) continue;
+        int users = 0;
+        for (size_t y = S.ns; y < S.N.size() && users < 2; y++) if (S.N[y].alive && (int)y != x) for (auto &d : S.N[y].ders) if (d.a == x || d.b == x) { users++; break; }
+        if (users >= 2) v = x;
+    }
+    if (v < 0) return false;
+    TR_TRY++;
+    closure(S, v, false);
+    std::vector<int> G; for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
+    buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
+    std::vector<char> inG(S.N.size(), 0); for (int g : G) inG[g] = 1;
+    int nh = 0; Inv iv[6];
+    std::unordered_map<u64, int> cnt;
+    for (int round = 0; round < TRMAXH; round++) {
+        bool allT = true; for (u64 t : TARGETS) { auto it = S.idx.find(t); if (!GEN[it->second]) { allT = false; break; } }
+        if (allT) break;
+        cnt.clear();
+        for (size_t y = S.ns; y < S.N.size(); y++) {
+            if (!S.N[y].alive || GEN[y] || (int)y == v) continue;
+            for (int w : G) {
+                int n = invs(S.N[y].v, S.N[w].v, iv);
+                for (int q = 0; q < n; q++) { u64 z = iv[q].y; if (z && z != S.N[v].v && S.find(z) < 0 && !tabu(z) && htHas(z)) cnt[z]++; }
+            }
+        }
+        if (cnt.empty()) return false;
+        int bc = 0; u64 bz = 0; int ties = 0;
+        for (auto &kv : cnt) { if (kv.second > bc) { bc = kv.second; bz = kv.first; ties = 1; } else if (kv.second == bc && (int)(rng() % ++ties) == 0) bz = kv.first; }
+        int zi = addVal(S, bz); nh++;
+        if (TRCHAIN) {  // chained helpers: values one op from the new helper join P1 (A1: 62% of new operands are new values)
+            u64 a = bz, o;
+            for (int g : G) { u64 b = S.N[g].v; if (apply('+', a, b, o)) htIns(o); if (apply('*', a, b, o)) htIns(o); if (a != b) htIns(a > b ? a - b : b - a); if (apply('/', a, b, o)) htIns(o); if (apply('/', b, a, o)) htIns(o); }
+            if (apply('+', a, a, o)) htIns(o); if (apply('*', a, a, o)) htIns(o);
+            (void)zi;
+        }
+        closure(S, v, false);
+        G.clear(); for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
+    }
+    killVal(S, v);
+    if (!closure(S, -1)) return false;
+    TR_OK++; TR_H += nh;
+    pruneUngen(S); knockout(S);
+    return true;
+}
+
 int main(int argc, char **argv) {
     double secs = argc > 1 ? atof(argv[1]) : 10; u64 seed = argc > 2 ? strtoull(argv[2], 0, 10) : 1;
     double T0 = argc > 3 ? atof(argv[3]) : 0.6; int cap = argc > 4 ? atoi(argv[4]) : 4; int nmPct = argc > 5 ? atoi(argv[5]) : 0;  // near-miss share of ADD moves
     int rbPct = argc > 6 ? atoi(argv[6]) : 0;  // REBUILD share of moves
     TENURE = argc > 7 ? atol(argv[7]) : 0;
     KLIFE = argc > 8 ? atol(argv[8]) : 0;
-    SLACKALL = argc > 9 ? atoi(argv[9]) : 0;  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
+    SLACKALL = argc > 9 ? atoi(argv[9]) : 0;
+    int trPct = argc > 10 ? atoi(argv[10]) : 0;  // TARGETED-REPLACE share of moves (12-06)
+    TRMAXH = argc > 11 ? atoi(argv[11]) : 6;
+    TRCHAIN = argc > 12 ? atoi(argv[12]) : 0;  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
     while (std::getline(std::cin, l1) && std::getline(std::cin, l2)) {
@@ -413,7 +471,9 @@ int main(int argc, char **argv) {
                 if (nonStart.empty()) break;
                 int mv = (int)(rng() % 100);
                 bool done = false;
-                if (mv < rbPct) {
+                if ((int)(rng() % 100) < trPct) {
+                    done = targetedReplace(S, nonStart);
+                } else if (mv < rbPct) {
                     int x = nonStart[rng() % nonStart.size()]; std::vector<int> added;
                     if (rebuildMove(S, x, added)) { pruneUngen(S); knockout(S, added); done = true; }
                 } else if ((mv = rbPct + (mv - rbPct) * (100 - 0) / 100, mv < rbPct + (100 - rbPct) * 55 / 100)) {  // ADD helper (or near-miss pair) for a random value, then knockout
@@ -469,7 +529,7 @@ int main(int argc, char **argv) {
         }
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
-        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL);
+        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
         printf("\n"); fflush(stdout);
