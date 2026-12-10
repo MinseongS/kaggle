@@ -370,22 +370,33 @@ static bool rebuildMove(Set &S, int x, std::vector<int> &added) {
 // ---------- TARGETED-REPLACE (own, 12-06): drop a shared backbone value v and re-cover everything that loses
 // generability with a greedy set cover of 1-new helpers z (z in P1(G\v), z o w = y, w in G\v). Net = |H| - 1 - knocked.
 static long TR_TRY = 0, TR_OK = 0, TR_H = 0;
-static int TRMAXH = 6, TRCHAIN = 0;
+static int TRMAXH = 6, TRCHAIN = 0, TRCACHE = 0, TRUMAX = 1 << 30;
+static long STEPOCH = 0, P1EPOCH = -1;  // P1 cache (12-11): built from the accepted state, reused until the next accept
+static long TR_CACHEHIT = 0, TR_VFAIL = 0;
+// z derivable in one op from values with inG set?
+static bool derivableFrom(const Set &S, u64 z, const std::vector<int> &G, const std::vector<char> &inG) {
+    Inv iv[6];
+    for (int w : G) { int n = invs(z, S.N[w].v, iv); for (int q = 0; q < n; q++) { int j = S.find(iv[q].y); if (j >= 0 && j < (int)inG.size() && inG[j]) return true; } }
+    return false;
+}
 static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     // pick v: non-target alive value referenced by >= 2 alive users
     int v = -1;
     for (int t = 0; t < 30 && v < 0; t++) {
         int x = nonStart[rng() % nonStart.size()]; if (S.N[x].target) continue;
         int users = 0;
-        for (size_t y = S.ns; y < S.N.size() && users < 2; y++) if (S.N[y].alive && (int)y != x) for (auto &d : S.N[y].ders) if (d.a == x || d.b == x) { users++; break; }
-        if (users >= 2) v = x;
+        int ulim = TRUMAX < 0 ? -TRUMAX : TRUMAX < (1 << 30) ? TRUMAX + 1 : 2;
+        for (size_t y = S.ns; y < S.N.size() && users < ulim; y++) if (S.N[y].alive && (int)y != x) for (auto &d : S.N[y].ders) if (d.a == x || d.b == x) { users++; break; }
+        if (TRUMAX < 0 ? users >= -TRUMAX : (users >= 2 && users <= TRUMAX)) v = x;
     }
     if (v < 0) return false;
     TR_TRY++;
     closure(S, v, false);
     std::vector<int> G; for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
-    buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
-    std::vector<char> inG(S.N.size(), 0); for (int g : G) inG[g] = 1;
+    bool cached = TRCACHE && !TRCHAIN;
+    if (!cached) buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
+    else if (P1EPOCH != STEPOCH) { auto A = aliveIdx(S, true); buildP1(S, A); P1EPOCH = STEPOCH; } else TR_CACHEHIT++;
+    std::vector<char> inG(S.N.size() + TRMAXH + 8, 0); for (int g : G) inG[g] = 1;
     int nh = 0; Inv iv[6];
     std::unordered_map<u64, int> cnt;
     for (int round = 0; round < TRMAXH; round++) {
@@ -401,7 +412,16 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
         }
         if (cnt.empty()) return false;
         int bc = 0; u64 bz = 0; int ties = 0;
-        for (auto &kv : cnt) { if (kv.second > bc) { bc = kv.second; bz = kv.first; ties = 1; } else if (kv.second == bc && (int)(rng() % ++ties) == 0) bz = kv.first; }
+        if (!cached) {
+            for (auto &kv : cnt) { if (kv.second > bc) { bc = kv.second; bz = kv.first; ties = 1; } else if (kv.second == bc && (int)(rng() % ++ties) == 0) bz = kv.first; }
+        } else {  // P1 came from the full set (incl. v / values that lose generability): verify lazily in count order
+            std::vector<std::pair<int, u64>> cand; cand.reserve(cnt.size());
+            for (auto &kv : cnt) cand.push_back({kv.second, kv.first});
+            std::shuffle(cand.begin(), cand.end(), rng);
+            std::stable_sort(cand.begin(), cand.end(), [](auto &a, auto &b) { return a.first > b.first; });
+            for (auto &c : cand) { if (derivableFrom(S, c.second, G, inG)) { bz = c.second; bc = c.first; break; } TR_VFAIL++; }
+            if (!bz) return false;
+        }
         int zi = addVal(S, bz); nh++;
         if (TRCHAIN) {  // chained helpers: values one op from the new helper join P1 (A1: 62% of new operands are new values)
             u64 a = bz, o;
@@ -411,6 +431,8 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
         }
         closure(S, v, false);
         G.clear(); for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
+        if (inG.size() < S.N.size()) inG.resize(S.N.size(), 0);
+        for (int g : G) inG[g] = 1;
     }
     killVal(S, v);
     if (!closure(S, -1)) return false;
@@ -428,13 +450,15 @@ int main(int argc, char **argv) {
     SLACKALL = argc > 9 ? atoi(argv[9]) : 0;
     int trPct = argc > 10 ? atoi(argv[10]) : 0;  // TARGETED-REPLACE share of moves (12-06)
     TRMAXH = argc > 11 ? atoi(argv[11]) : 6;
-    TRCHAIN = argc > 12 ? atoi(argv[12]) : 0;  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
+    TRCHAIN = argc > 12 ? atoi(argv[12]) : 0;
+    TRCACHE = argc > 13 ? atoi(argv[13]) : 0;  // 12-11: reuse P1 of the accepted state across rejected TR tries
+    TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
     while (std::getline(std::cin, l1) && std::getline(std::cin, l2)) {
         std::istringstream s1(l1), s2(l2);
         std::string id; s1 >> id >> LIMIT;
-        TABU.clear(); ACC = 0; KPROT.clear();
+        TABU.clear(); ACC = 0; KPROT.clear(); STEPOCH++;
         int ns; s1 >> ns; STARTS.assign(ns, 0); for (auto &x : STARTS) s1 >> x;
         int nt; s1 >> nt; TARGETS.assign(nt, 0); for (auto &x : TARGETS) s1 >> x;
         int n; s2 >> n; Prog init; init.p.resize(n); init.ops.resize(n);
@@ -512,9 +536,9 @@ int main(int argc, char **argv) {
                 if (!accept) { jUndo(S); continue; }
                 for (auto &e : JRN) if (e.kind == 0 && e.sz == 1 && !S.N[e.i].alive) TABU[S.N[e.i].v] = ACC;
                 if (SLACKALL && KLIFE > 0) for (int j : MOVEADD) if (S.N[j].alive) KPROT.push_back({S.N[j].v, ACC + 1 + KLIFE});
-                ACC++; JON = false;
+                ACC++; JON = false; STEPOCH++;
                 if (nw < bestSetN) { BS = S; bestSetN = nw; }
-                if (SLACKALL && nw >= bestSetN + cap) { S = BS; cur = nw = bestSetN; KPROT.clear(); nRestart++; continue; }  // slack full: restart from best set (tabu steers elsewhere)
+                if (SLACKALL && nw >= bestSetN + cap) { STEPOCH++; S = BS; cur = nw = bestSetN; KPROT.clear(); nRestart++; continue; }  // slack full: restart from best set (tabu steers elsewhere)
                 if (KPROT.size() > 256) { size_t w = 0; for (auto &kp : KPROT) if (kp.second > ACC) KPROT[w++] = kp; KPROT.resize(w); } acc++; cur = nw; minCur = std::min(minCur, cur);
                 if (cur < bestN) { Prog p2; if (schedule(S, 200, p2) && (int)p2.p.size() < bestN) { best = p2; bestN = (int)p2.p.size(); nbest++; } else schedFail++; }
                 // garbage-collect dead nodes occasionally
@@ -523,13 +547,13 @@ int main(int argc, char **argv) {
                     for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive) { C.idx.emplace(S.N[i].v, (int)C.N.size()); C.N.push_back({S.N[i].v, S.N[i].start, S.N[i].target, true, {}}); }
                     C.nalive = (int)C.N.size() - C.ns;
                     for (size_t i = C.ns; i < C.N.size(); i++) deriveAll(C, (int)i);
-                    S = std::move(C);
+                    S = std::move(C); STEPOCH++;
                 }
             }
         }
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
-        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H);
+        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
         printf("\n"); fflush(stdout);
