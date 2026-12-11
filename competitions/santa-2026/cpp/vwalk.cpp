@@ -19,6 +19,8 @@
 //   when slack reaches cap).
 // v2 (12-06): TARGETED-REPLACE move (args 10 trPct, 11 maxHelpers, 12 chain): drop a shared value, greedy set cover
 //   of the values that lose generability with 1-new helpers. 10s dev bench recov ~2-3x over v1. Default off until 60s bench.
+// v3 (12-11 21h): TRDEEP (args 17 deep, 18 budget): when no 1-new helper covers a lost value, regrow it with a 2-new chain
+//   z1 in P1(G), z2 = z1 o g, y = z2 o w (budgeted inverse search). 10s recov +20-50% over TR alone at budget 8k-60k.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -373,6 +375,7 @@ static long TR_TRY = 0, TR_OK = 0, TR_H = 0;
 static int TRMAXH = 6, TRCHAIN = 0, TRCACHE = 0, TRUMAX = 1 << 30, TRDIRECT = 0, TRK = 1;  // TRK (12-11 09h): cut v plus TRK-1 linked non-target neighbours. TRDIRECT (12-11 09h): no P1 build, lazy derivability check in count order
 static long STEPOCH = 0, P1EPOCH = -1;  // P1 cache (12-11): built from the accepted state, reused until the next accept
 static long TR_CACHEHIT = 0, TR_VFAIL = 0;
+static int TRDEEP = 0; static long TRD2BUD = 400000; static long TR_D2 = 0, TR_D2FAIL = 0;  // TRDEEP (12-11 21h): 2-new regrowth (z1 in P1(G), z2 = z1 o g, y = z2 o w) when no 1-new helper covers a lost value
 // z derivable in one op from values with inG set?
 static bool derivableFrom(const Set &S, u64 z, const std::vector<int> &G, const std::vector<char> &inG) {
     Inv iv[6];
@@ -428,7 +431,36 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
                 for (int q = 0; q < n; q++) { u64 z = iv[q].y; if (z && !inCut(z) && S.find(z) < 0 && !tabu(z) && (direct || htHas(z))) cnt[z]++; }
             }
         }
-        if (cnt.empty()) return false;
+        if (cnt.empty() || (TRDEEP >= 2 && round == 0 && (int)(rng() % 100) < 30)) {  // depth-2 regrowth
+            if (!TRDEEP) return false;
+            std::vector<int> lost; for (size_t y = S.ns; y < S.N.size(); y++) if (S.N[y].alive && !GEN[y] && (int)y != v) lost.push_back((int)y);
+            if (lost.empty()) return false;
+            std::shuffle(lost.begin(), lost.end(), rng);
+            u64 f1 = 0, f2 = 0; Inv iv2[6]; long budget = TRD2BUD;
+            std::vector<int> Gs = G; std::shuffle(Gs.begin(), Gs.end(), rng);
+            for (int y : lost) {
+                for (int w : Gs) {
+                    int n = invs(S.N[y].v, S.N[w].v, iv);
+                    for (int q = 0; q < n && !f1; q++) {
+                        u64 z2 = iv[q].y; if (!z2 || inCut(z2) || S.find(z2) >= 0 || tabu(z2)) continue;
+                        for (int g : G) {
+                            int m = invs(z2, S.N[g].v, iv2); budget -= m;
+                            for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { f1 = z1; f2 = z2; break; } }
+                            if (f1) break;
+                        }
+                    }
+                    if (f1 || budget < 0) break;
+                }
+                if (f1 || budget < 0) break;
+            }
+            if (!f1) { TR_D2FAIL++; return false; }
+            TR_D2++; addVal(S, f1); addVal(S, f2); nh += 2;
+            closure(S, v, false);
+            G.clear(); for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
+            if (inG.size() < S.N.size()) inG.resize(S.N.size(), 0);
+            for (int g : G) inG[g] = 1;
+            continue;
+        }
         int bc = 0; u64 bz = 0; int ties = 0;
         if (!cached) {
             for (auto &kv : cnt) { if (kv.second > bc) { bc = kv.second; bz = kv.first; ties = 1; } else if (kv.second == bc && (int)(rng() % ++ties) == 0) bz = kv.first; }
@@ -472,6 +504,8 @@ int main(int argc, char **argv) {
     TRCACHE = argc > 13 ? atoi(argv[13]) : 0;  // 12-11: reuse P1 of the accepted state across rejected TR tries
     TRDIRECT = argc > 15 ? atoi(argv[15]) : 0;
     TRK = argc > 16 ? atoi(argv[16]) : 1;
+    TRDEEP = argc > 17 ? atoi(argv[17]) : 0;
+    TRD2BUD = argc > 18 ? atol(argv[18]) : 400000;
     TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
@@ -573,7 +607,7 @@ int main(int argc, char **argv) {
         }
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
-        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL);
+        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
         printf("\n"); fflush(stdout);
