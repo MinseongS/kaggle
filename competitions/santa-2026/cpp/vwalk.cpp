@@ -370,7 +370,7 @@ static bool rebuildMove(Set &S, int x, std::vector<int> &added) {
 // ---------- TARGETED-REPLACE (own, 12-06): drop a shared backbone value v and re-cover everything that loses
 // generability with a greedy set cover of 1-new helpers z (z in P1(G\v), z o w = y, w in G\v). Net = |H| - 1 - knocked.
 static long TR_TRY = 0, TR_OK = 0, TR_H = 0;
-static int TRMAXH = 6, TRCHAIN = 0, TRCACHE = 0, TRUMAX = 1 << 30;
+static int TRMAXH = 6, TRCHAIN = 0, TRCACHE = 0, TRUMAX = 1 << 30, TRDIRECT = 0, TRK = 1;  // TRK (12-11 09h): cut v plus TRK-1 linked non-target neighbours. TRDIRECT (12-11 09h): no P1 build, lazy derivability check in count order
 static long STEPOCH = 0, P1EPOCH = -1;  // P1 cache (12-11): built from the accepted state, reused until the next accept
 static long TR_CACHEHIT = 0, TR_VFAIL = 0;
 // z derivable in one op from values with inG set?
@@ -391,10 +391,28 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     }
     if (v < 0) return false;
     TR_TRY++;
+    // multi-cut (12-11 09h): also drop TRK-1 linked non-target values (operand of / user of a cut value)
+    std::vector<u64> cutV{S.N[v].v};
+    if (TRK > 1) {
+        std::vector<int> cut{v};
+        for (int k = 1; k < TRK; k++) {
+            std::vector<int> nb;
+            for (int c : cut) {
+                for (auto &d : S.N[c].ders) for (int u : {d.a, d.b}) if (u >= S.ns && S.N[u].alive && !S.N[u].target) nb.push_back(u);
+                for (size_t y = S.ns; y < S.N.size(); y++) if (S.N[y].alive && !S.N[y].target) for (auto &d : S.N[y].ders) if (d.a == c || d.b == c) { nb.push_back((int)y); break; }
+            }
+            nb.erase(std::remove_if(nb.begin(), nb.end(), [&](int u) { return std::find(cut.begin(), cut.end(), u) != cut.end(); }), nb.end());
+            if (nb.empty()) break;
+            int u = nb[rng() % nb.size()]; cut.push_back(u); cutV.push_back(S.N[u].v); killVal(S, u);
+        }
+    }
+    auto inCut = [&](u64 z) { return std::find(cutV.begin(), cutV.end(), z) != cutV.end(); };
     closure(S, v, false);
     std::vector<int> G; for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
-    bool cached = TRCACHE && !TRCHAIN;
-    if (!cached) buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
+    bool direct = TRDIRECT && !TRCHAIN;
+    bool cached = (TRCACHE || direct) && !TRCHAIN;
+    if (direct) {}
+    else if (!cached) buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
     else if (P1EPOCH != STEPOCH) { auto A = aliveIdx(S, true); buildP1(S, A); P1EPOCH = STEPOCH; } else TR_CACHEHIT++;
     std::vector<char> inG(S.N.size() + TRMAXH + 8, 0); for (int g : G) inG[g] = 1;
     int nh = 0; Inv iv[6];
@@ -407,7 +425,7 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
             if (!S.N[y].alive || GEN[y] || (int)y == v) continue;
             for (int w : G) {
                 int n = invs(S.N[y].v, S.N[w].v, iv);
-                for (int q = 0; q < n; q++) { u64 z = iv[q].y; if (z && z != S.N[v].v && S.find(z) < 0 && !tabu(z) && htHas(z)) cnt[z]++; }
+                for (int q = 0; q < n; q++) { u64 z = iv[q].y; if (z && !inCut(z) && S.find(z) < 0 && !tabu(z) && (direct || htHas(z))) cnt[z]++; }
             }
         }
         if (cnt.empty()) return false;
@@ -452,6 +470,8 @@ int main(int argc, char **argv) {
     TRMAXH = argc > 11 ? atoi(argv[11]) : 6;
     TRCHAIN = argc > 12 ? atoi(argv[12]) : 0;
     TRCACHE = argc > 13 ? atoi(argv[13]) : 0;  // 12-11: reuse P1 of the accepted state across rejected TR tries
+    TRDIRECT = argc > 15 ? atoi(argv[15]) : 0;
+    TRK = argc > 16 ? atoi(argv[16]) : 1;
     TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
