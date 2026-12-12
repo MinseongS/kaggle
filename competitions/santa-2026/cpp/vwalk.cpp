@@ -22,6 +22,8 @@
 // v3 (12-11 21h): TRDEEP (args 17 deep, 18 budget): when no 1-new helper covers a lost value, regrow it with a 2-new chain
 //   z1 in P1(G), z2 = z1 o g, y = z2 o w (budgeted inverse search). 10s recov +20-50% over TR alone at budget 8k-60k.
 // 12-12: TRDEEP=3 picks z2 by how many lost values it covers (count order) instead of the first chain found.
+// 12-12 21h (all default off, measured worse): TRBEST (arg 19/20) best-of-k regrowths per cut via nested rollback jUndoTo;
+//   TRDEEP=5 (arg 21 D2G) depth-2 inner g restricted to the D2G smallest generated values.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -82,6 +84,13 @@ static std::unordered_map<u64, long> TABU; static long ACC = 0, TENURE = 0;
 static inline bool tabu(u64 z) { if (TENURE <= 0) return false; auto it = TABU.find(z); return it != TABU.end() && ACC - it->second < TENURE; }
 static std::vector<JE> JRN; static bool JON = false; static int JNALIVE = 0;
 static void jBegin(const Set &S) { JRN.clear(); MOVEADD.clear(); JON = true; JNALIVE = S.nalive; }
+static void jUndoTo(Set &S, size_t mark, int nalive) {  // 12-12: nested rollback inside one move
+    for (size_t k = JRN.size(); k-- > mark;) {
+        JE &e = JRN[k];
+        if (e.kind == 0) S.N[e.i].alive = e.sz; else if (e.kind == 1) S.N[e.i].ders.resize(e.sz); else S.N[e.i].ders.swap(e.saved);
+    }
+    JRN.resize(mark); S.nalive = nalive;
+}
 static void jUndo(Set &S) {
     for (size_t k = JRN.size(); k-- > 0;) {
         JE &e = JRN[k];
@@ -376,6 +385,7 @@ static long TR_TRY = 0, TR_OK = 0, TR_H = 0;
 static int TRMAXH = 6, TRCHAIN = 0, TRCACHE = 0, TRUMAX = 1 << 30, TRDIRECT = 0, TRK = 1;  // TRK (12-11 09h): cut v plus TRK-1 linked non-target neighbours. TRDIRECT (12-11 09h): no P1 build, lazy derivability check in count order
 static long STEPOCH = 0, P1EPOCH = -1;  // P1 cache (12-11): built from the accepted state, reused until the next accept
 static long TR_CACHEHIT = 0, TR_VFAIL = 0;
+static int D2G = 16; static int TRBEST = 1, TRBEST_EARLY = 0; static long TR_BEST = 0;
 static int TRDEEP = 0; static long TRD2BUD = 400000; static long TR_D2 = 0, TR_D2FAIL = 0;  // TRDEEP (12-11 21h): 2-new regrowth (z1 in P1(G), z2 = z1 o g, y = z2 o w) when no 1-new helper covers a lost value
 // z derivable in one op from values with inG set?
 static bool derivableFrom(const Set &S, u64 z, const std::vector<int> &G, const std::vector<char> &inG) {
@@ -418,6 +428,8 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     if (direct) {}
     else if (!cached) buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
     else if (P1EPOCH != STEPOCH) { auto A = aliveIdx(S, true); buildP1(S, A); P1EPOCH = STEPOCH; } else TR_CACHEHIT++;
+    auto regrow = [&]() -> bool {
+    std::vector<int> G; for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
     std::vector<char> inG(S.N.size() + TRMAXH + 8, 0); for (int g : G) inG[g] = 1;
     int nh = 0; Inv iv[6];
     std::unordered_map<u64, int> cnt;
@@ -457,6 +469,8 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
                 }
                 lost.clear();
             }
+            std::vector<int> Gsm;  // 12-12 21h TRDEEP=5: inner g restricted to the D2G smallest generated values (toolkit constants)
+            if (TRDEEP == 5) { Gsm = G; std::sort(Gsm.begin(), Gsm.end(), [&](int a, int b) { return S.N[a].v < S.N[b].v; }); if ((int)Gsm.size() > D2G) Gsm.resize(D2G); }
             std::vector<std::pair<u64, u64>> pairs; int want = TRDEEP == 4 ? 16 : 1;  // 12-12: TRDEEP=4 collects pairs, scores by lost values covered
             for (int y : lost) {
                 for (int w : Gs) {
@@ -464,7 +478,7 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
                     for (int q = 0; q < n && (int)pairs.size() < want; q++) {
                         u64 z2 = iv[q].y; if (!z2 || inCut(z2) || S.find(z2) >= 0 || tabu(z2)) continue;
                         bool got = false;
-                        for (int g : G) {
+                        for (int g : (TRDEEP == 5 ? Gsm : G)) {
                             int m = invs(z2, S.N[g].v, iv2); budget -= m;
                             for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { pairs.push_back({z1, z2}); got = true; break; } }
                             if (got) break;
@@ -530,6 +544,18 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     TR_OK++; TR_H += nh;
     pruneUngen(S); knockout(S);
     return true;
+    };
+    if (TRBEST <= 1) return regrow();
+    // 12-12 21h TRBEST: same cut, k independent regrowths (P1 built once), keep the one with the smallest set after knockout
+    size_t mark = JRN.size(); int na0 = S.nalive; int bestNa = 1 << 30; std::mt19937_64 bestRs; bool any = false;
+    for (int a = 0; a < TRBEST; a++) {
+        auto rs = rng; bool ok = regrow();
+        if (ok && S.nalive < bestNa) { bestNa = S.nalive; bestRs = rs; any = true; }
+        jUndoTo(S, mark, na0); closure(S, v, false);
+        if (ok && TRBEST_EARLY && bestNa < na0) break;  // net gain found: stop early
+    }
+    if (!any) return false;
+    TR_BEST++; rng = bestRs; return regrow();
 }
 
 // 12-12: VW_CPU=1 -> time budget in thread CPU seconds (machine shared with other jobs; wall-clock benches are not comparable under load)
@@ -551,6 +577,9 @@ int main(int argc, char **argv) {
     TRK = argc > 16 ? atoi(argv[16]) : 1;
     TRDEEP = argc > 17 ? atoi(argv[17]) : 0;
     TRD2BUD = argc > 18 ? atol(argv[18]) : 400000;
+    TRBEST = argc > 19 ? atoi(argv[19]) : 1;  // 12-12 21h: best-of-k regrowths per cut (arg 20: stop at first net gain)
+    TRBEST_EARLY = argc > 20 ? atoi(argv[20]) : 0;
+    D2G = argc > 21 ? atoi(argv[21]) : 16;
     TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
@@ -652,7 +681,7 @@ int main(int argc, char **argv) {
         }
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
-        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL);
+        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld trbest %ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL, TR_BEST);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
         printf("\n"); fflush(stdout);
