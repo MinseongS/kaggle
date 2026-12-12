@@ -21,6 +21,7 @@
 //   of the values that lose generability with 1-new helpers. 10s dev bench recov ~2-3x over v1. Default off until 60s bench.
 // v3 (12-11 21h): TRDEEP (args 17 deep, 18 budget): when no 1-new helper covers a lost value, regrow it with a 2-new chain
 //   z1 in P1(G), z2 = z1 o g, y = z2 o w (budgeted inverse search). 10s recov +20-50% over TR alone at budget 8k-60k.
+// 12-12: TRDEEP=3 picks z2 by how many lost values it covers (count order) instead of the first chain found.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -438,20 +439,60 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
             std::shuffle(lost.begin(), lost.end(), rng);
             u64 f1 = 0, f2 = 0; Inv iv2[6]; long budget = TRD2BUD;
             std::vector<int> Gs = G; std::shuffle(Gs.begin(), Gs.end(), rng);
-            for (int y : lost) {
-                for (int w : Gs) {
-                    int n = invs(S.N[y].v, S.N[w].v, iv);
-                    for (int q = 0; q < n && !f1; q++) {
-                        u64 z2 = iv[q].y; if (!z2 || inCut(z2) || S.find(z2) >= 0 || tabu(z2)) continue;
-                        for (int g : G) {
-                            int m = invs(z2, S.N[g].v, iv2); budget -= m;
-                            for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { f1 = z1; f2 = z2; break; } }
-                            if (f1) break;
-                        }
+            if (TRDEEP >= 3) {  // 12-12: count-based z2 (covers most lost values), then search a 1-op-from-P1 support z1
+                std::unordered_map<u64, int> c2;
+                for (int y : lost) for (int w : G) { int n = invs(S.N[y].v, S.N[w].v, iv); for (int q = 0; q < n; q++) { u64 z2 = iv[q].y; if (z2 && !inCut(z2) && S.find(z2) < 0 && !tabu(z2)) c2[z2]++; } }
+                std::vector<std::pair<int, u64>> cand; cand.reserve(c2.size());
+                for (auto &kv : c2) cand.push_back({kv.second, kv.first});
+                std::shuffle(cand.begin(), cand.end(), rng);
+                std::stable_sort(cand.begin(), cand.end(), [](auto &a, auto &b) { return a.first > b.first; });
+                for (auto &c : cand) {
+                    u64 z2 = c.second;
+                    for (int g : Gs) {
+                        int m = invs(z2, S.N[g].v, iv2); budget -= m;
+                        for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { f1 = z1; f2 = z2; break; } }
+                        if (f1) break;
                     }
                     if (f1 || budget < 0) break;
                 }
-                if (f1 || budget < 0) break;
+                lost.clear();
+            }
+            std::vector<std::pair<u64, u64>> pairs; int want = TRDEEP == 4 ? 16 : 1;  // 12-12: TRDEEP=4 collects pairs, scores by lost values covered
+            for (int y : lost) {
+                for (int w : Gs) {
+                    int n = invs(S.N[y].v, S.N[w].v, iv);
+                    for (int q = 0; q < n && (int)pairs.size() < want; q++) {
+                        u64 z2 = iv[q].y; if (!z2 || inCut(z2) || S.find(z2) >= 0 || tabu(z2)) continue;
+                        bool got = false;
+                        for (int g : G) {
+                            int m = invs(z2, S.N[g].v, iv2); budget -= m;
+                            for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { pairs.push_back({z1, z2}); got = true; break; } }
+                            if (got) break;
+                        }
+                    }
+                    if ((int)pairs.size() >= want || budget < 0) break;
+                }
+                if ((int)pairs.size() >= want || budget < 0) break;
+            }
+            if (!pairs.empty()) {
+                size_t bi = 0;
+                if (pairs.size() > 1) {
+                    int bsc = -1, ties = 0;
+                    for (size_t k = 0; k < pairs.size(); k++) {
+                        u64 Z[2] = {pairs[k].first, pairs[k].second}; int sc = 0;
+                        for (int y : lost) {
+                            bool cov = false;
+                            for (int zz = 0; zz < 2 && !cov; zz++) {
+                                if (S.N[y].v == Z[zz]) { cov = true; break; }
+                                for (int w : G) { int n = invs(S.N[y].v, S.N[w].v, iv); for (int q = 0; q < n; q++) if (iv[q].y == Z[0] || iv[q].y == Z[1]) { cov = true; break; } if (cov) break; }
+                                if (!cov) { u64 o; for (char op : {'+', '*', '-', '/'}) { u64 a = Z[0], b = Z[1]; if (op == '-') { o = a > b ? a - b : b - a; if (o == S.N[y].v) cov = true; } else if (apply(op, a, b, o) && o == S.N[y].v) cov = true; else if (op == '/' && apply('/', b, a, o) && o == S.N[y].v) cov = true; } }
+                            }
+                            sc += cov;
+                        }
+                        if (sc > bsc) { bsc = sc; bi = k; ties = 1; } else if (sc == bsc && (int)(rng() % ++ties) == 0) bi = k;
+                    }
+                }
+                f1 = pairs[bi].first; f2 = pairs[bi].second;
             }
             if (!f1) { TR_D2FAIL++; return false; }
             TR_D2++; addVal(S, f1); addVal(S, f2); nh += 2;
@@ -491,6 +532,10 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     return true;
 }
 
+// 12-12: VW_CPU=1 -> time budget in thread CPU seconds (machine shared with other jobs; wall-clock benches are not comparable under load)
+#include <ctime>
+static const bool USECPU = getenv("VW_CPU") && atoi(getenv("VW_CPU"));
+static double cpuNow() { timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 int main(int argc, char **argv) {
     double secs = argc > 1 ? atof(argv[1]) : 10; u64 seed = argc > 2 ? strtoull(argv[2], 0, 10) : 1;
     double T0 = argc > 3 ? atof(argv[3]) : 0.6; int cap = argc > 4 ? atoi(argv[4]) : 4; int nmPct = argc > 5 ? atoi(argv[5]) : 0;  // near-miss share of ADD moves
@@ -534,13 +579,13 @@ int main(int argc, char **argv) {
         if (ok) {
             pruneUngen(S); knockout(S);
             Prog p; if (S.nalive < bestN && schedule(S, 30, p)) { best = p; bestN = (int)p.p.size(); nbest++; }
-            auto t0 = std::chrono::steady_clock::now();
+            auto t0 = std::chrono::steady_clock::now(); double c0 = cpuNow();
             cur = S.nalive; initSet = cur; Set BS = S; int bestSetN = cur;
             std::vector<u64> init0; for (size_t i = S.ns; i < S.N.size(); i++) if (S.N[i].alive) init0.push_back(S.N[i].v);
             INIT0 = init0;
             while (true) {
                 if ((++it & 63) == 0) {
-                    double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                    double el = USECPU ? cpuNow() - c0 : std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                     if (el >= secs) break;
                     T = T0 * (1.0 - 0.7 * el / secs);
                 }
