@@ -393,6 +393,42 @@ static bool derivableFrom(const Set &S, u64 z, const std::vector<int> &G, const 
     for (int w : G) { int n = invs(z, S.N[w].v, iv); for (int q = 0; q < n; q++) { int j = S.find(iv[q].y); if (j >= 0 && j < (int)inG.size() && inG[j]) return true; } }
     return false;
 }
+// 12-17 TRPROV (arg 22): P1 provenance cache. Built once per accepted state from ALL alive values; each entry keeps up to
+// PSLOT operand pairs (node indices). A TR try accepts z iff some stored pair has both operands in G (= generated without the
+// cut), which drops exactly the entries that depended on v / lost values (the e027 failure) at O(1) per lookup.
+static int TRPROV = 0; static long DIS_PN = 0, DIS_NP = 0; static const int PSLOT = 6;
+static std::vector<u64> PK; static std::vector<std::array<int, 2 * PSLOT>> PP; static std::vector<unsigned char> PC;
+static int PBITS = 0; static size_t PMSK = 0, PNN = 0; static long PEPOCH = -2, TR_PBUILD = 0;
+static inline size_t ppos(u64 v) { return (size_t)((v * 0x9E3779B97F4A7C15ULL) >> (64 - PBITS)); }
+static inline void pIns(u64 v, int a, int b) {
+    if (PNN * 4 > PMSK * 3) return;
+    size_t h = ppos(v); while (PK[h] && PK[h] != v) h = (h + 1) & PMSK;
+    if (!PK[h]) { PK[h] = v; PC[h] = 0; PNN++; }
+    if (PC[h] < PSLOT) { PP[h][2 * PC[h]] = a; PP[h][2 * PC[h] + 1] = b; PC[h]++; }
+}
+static void buildProv(const Set &S) {
+    auto A = aliveIdx(S, true); size_t need = 3 * A.size() * A.size() + 64; PBITS = 4; while (((size_t)1 << PBITS) < 2 * need) PBITS++;
+    PMSK = ((size_t)1 << PBITS) - 1; PK.assign(PMSK + 1, 0); PP.resize(PMSK + 1); PC.assign(PMSK + 1, 0); PNN = 0; TR_PBUILD++;
+    for (size_t x = 0; x < A.size(); x++) {
+        int ia = A[x]; u64 a = S.N[ia].v, o;
+        for (size_t y = x; y < A.size(); y++) {
+            int ib = A[y]; u64 b = S.N[ib].v;
+            if (apply('+', a, b, o)) pIns(o, ia, ib);
+            if (apply('*', a, b, o)) pIns(o, ia, ib);
+            if (a != b) pIns(a > b ? a - b : b - a, ia, ib);
+            if (apply('/', a, b, o)) pIns(o, ia, ib);
+            if (apply('/', b, a, o)) pIns(o, ia, ib);
+        }
+    }
+}
+static inline bool provOk(u64 z, const std::vector<char> &inG) {
+    size_t h = ppos(z);
+    while (PK[h]) {
+        if (PK[h] == z) { for (int k = 0; k < PC[h]; k++) { int a = PP[h][2 * k], b = PP[h][2 * k + 1]; if (a < (int)inG.size() && b < (int)inG.size() && inG[a] && inG[b]) return true; } return false; }
+        h = (h + 1) & PMSK;
+    }
+    return false;
+}
 static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     // pick v: non-target alive value referenced by >= 2 alive users
     int v = -1;
@@ -425,12 +461,15 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
     std::vector<int> G; for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
     bool direct = TRDIRECT && !TRCHAIN;
     bool cached = (TRCACHE || direct) && !TRCHAIN;
-    if (direct) {}
+    if (TRPROV) { if (PEPOCH != STEPOCH) { buildProv(S); PEPOCH = STEPOCH; } else TR_CACHEHIT++; if (TRPROV == 2) buildP1(S, G); }
+    else if (direct) {}
     else if (!cached) buildP1(S, G, TRCHAIN ? (size_t)(S.nalive + S.ns + TRMAXH) : 0);
     else if (P1EPOCH != STEPOCH) { auto A = aliveIdx(S, true); buildP1(S, A); P1EPOCH = STEPOCH; } else TR_CACHEHIT++;
     auto regrow = [&]() -> bool {
     std::vector<int> G; for (size_t i = 0; i < S.N.size(); i++) if (S.N[i].alive && GEN[i] && (int)i != v) G.push_back((int)i);
     std::vector<char> inG(S.N.size() + TRMAXH + 8, 0); for (int g : G) inG[g] = 1;
+    std::vector<char> inG0; if (TRPROV == 3) inG0 = inG;
+    auto P1OK = [&](u64 z) { if (TRPROV == 2) { bool a = provOk(z, inG), b = htHas(z); if (a && !b) DIS_PN++; if (b && !a) DIS_NP++; return b; } return TRPROV == 3 ? provOk(z, inG0) : TRPROV ? provOk(z, inG) : htHas(z); };
     int nh = 0; Inv iv[6];
     std::unordered_map<u64, int> cnt;
     for (int round = 0; round < TRMAXH; round++) {
@@ -441,7 +480,7 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
             if (!S.N[y].alive || GEN[y] || (int)y == v) continue;
             for (int w : G) {
                 int n = invs(S.N[y].v, S.N[w].v, iv);
-                for (int q = 0; q < n; q++) { u64 z = iv[q].y; if (z && !inCut(z) && S.find(z) < 0 && !tabu(z) && (direct || htHas(z))) cnt[z]++; }
+                for (int q = 0; q < n; q++) { u64 z = iv[q].y; if (z && !inCut(z) && S.find(z) < 0 && !tabu(z) && (direct || P1OK(z))) cnt[z]++; }
             }
         }
         if (cnt.empty() || (TRDEEP >= 2 && round == 0 && (int)(rng() % 100) < 30)) {  // depth-2 regrowth
@@ -462,7 +501,7 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
                     u64 z2 = c.second;
                     for (int g : Gs) {
                         int m = invs(z2, S.N[g].v, iv2); budget -= m;
-                        for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { f1 = z1; f2 = z2; break; } }
+                        for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && P1OK(z1)) { f1 = z1; f2 = z2; break; } }
                         if (f1) break;
                     }
                     if (f1 || budget < 0) break;
@@ -480,7 +519,7 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
                         bool got = false;
                         for (int g : (TRDEEP == 5 ? Gsm : G)) {
                             int m = invs(z2, S.N[g].v, iv2); budget -= m;
-                            for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && htHas(z1)) { pairs.push_back({z1, z2}); got = true; break; } }
+                            for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && P1OK(z1)) { pairs.push_back({z1, z2}); got = true; break; } }
                             if (got) break;
                         }
                     }
@@ -560,6 +599,7 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
 
 // 12-12: VW_CPU=1 -> time budget in thread CPU seconds (machine shared with other jobs; wall-clock benches are not comparable under load)
 #include <ctime>
+static long DH[2][3] = {{0}};  // 12-17: accepted-move net histogram [other|TR][neg|zero|pos]
 static const bool USECPU = getenv("VW_CPU") && atoi(getenv("VW_CPU"));
 static double cpuNow() { timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 int main(int argc, char **argv) {
@@ -580,6 +620,7 @@ int main(int argc, char **argv) {
     TRBEST = argc > 19 ? atoi(argv[19]) : 1;  // 12-12 21h: best-of-k regrowths per cut (arg 20: stop at first net gain)
     TRBEST_EARLY = argc > 20 ? atoi(argv[20]) : 0;
     D2G = argc > 21 ? atoi(argv[21]) : 16;
+    TRPROV = argc > 22 ? atoi(argv[22]) : 0;
     TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
@@ -622,8 +663,8 @@ int main(int argc, char **argv) {
                 auto al = aliveIdx(S, true), nonStart = aliveIdx(S, false);
                 if (nonStart.empty()) break;
                 int mv = (int)(rng() % 100);
-                bool done = false;
-                if ((int)(rng() % 100) < trPct) {
+                bool done = false; int mk = 0;
+                if ((int)(rng() % 100) < trPct) { mk = 1;
                     done = targetedReplace(S, nonStart);
                 } else if (mv < rbPct) {
                     int x = nonStart[rng() % nonStart.size()]; std::vector<int> added;
@@ -662,6 +703,7 @@ int main(int argc, char **argv) {
                 bool accept = T0 <= 0 ? (d <= 0 || nw <= bestN + slackCur)
                                       : (nw <= bestN + cap && (d <= 0 || std::uniform_real_distribution<double>(0, 1)(rng) < std::exp(-d / std::max(T, 1e-3))));
                 if (!accept) { jUndo(S); continue; }
+                DH[mk][d < 0 ? 0 : d == 0 ? 1 : 2]++;
                 for (auto &e : JRN) if (e.kind == 0 && e.sz == 1 && !S.N[e.i].alive) TABU[S.N[e.i].v] = ACC;
                 if (SLACKALL && KLIFE > 0) for (int j : MOVEADD) if (S.N[j].alive) KPROT.push_back({S.N[j].v, ACC + 1 + KLIFE});
                 ACC++; JON = false; STEPOCH++;
@@ -681,7 +723,7 @@ int main(int argc, char **argv) {
         }
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
-        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld trbest %ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL, TR_BEST);
+        fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld trbest %ld pbuild %ld dis %ld/%ld dh %ld/%ld/%ld tr %ld/%ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL, TR_BEST, TR_PBUILD, DIS_PN, DIS_NP, DH[0][0], DH[0][1], DH[0][2], DH[1][0], DH[1][1], DH[1][2]);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
         printf("\n"); fflush(stdout);
