@@ -386,6 +386,8 @@ static int TRMAXH = 6, TRCHAIN = 0, TRCACHE = 0, TRUMAX = 1 << 30, TRDIRECT = 0,
 static long STEPOCH = 0, P1EPOCH = -1;  // P1 cache (12-11): built from the accepted state, reused until the next accept
 static long TR_CACHEHIT = 0, TR_VFAIL = 0;
 static int D2G = 16; static int TRBEST = 1, TRBEST_EARLY = 0; static long TR_BEST = 0;
+static const bool D2DIAG = getenv("VW_D2DIAG") && atoi(getenv("VW_D2DIAG")); static long D2D_N[2], D2D_OK[2], D2D_SOL[2], D2D_LOOK[2], D2D_FIRST[2], D2D_LOST[2], D2D_YSOL[2];
+static long D2YBUD = 0;
 static int TRDEEP = 0; static long TRD2BUD = 400000; static long TR_D2 = 0, TR_D2FAIL = 0;  // TRDEEP (12-11 21h): 2-new regrowth (z1 in P1(G), z2 = z1 o g, y = z2 o w) when no 1-new helper covers a lost value
 // z derivable in one op from values with inG set?
 static bool derivableFrom(const Set &S, u64 z, const std::vector<int> &G, const std::vector<char> &inG) {
@@ -512,7 +514,9 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
             if (TRDEEP == 5) { Gsm = G; std::sort(Gsm.begin(), Gsm.end(), [&](int a, int b) { return S.N[a].v < S.N[b].v; }); if ((int)Gsm.size() > D2G) Gsm.resize(D2G); }
             std::vector<std::pair<u64, u64>> pairs; int want = TRDEEP == 4 ? 16 : 1;  // 12-12: TRDEEP=4 collects pairs, scores by lost values covered
             for (int y : lost) {
+                long ystart = budget;  // 12-18 D2YBUD (arg 23): per-lost-value budget cap -> probe more lost values (only ~13% have a chain)
                 for (int w : Gs) {
+                    if (D2YBUD > 0 && ystart - budget > D2YBUD) break;
                     int n = invs(S.N[y].v, S.N[w].v, iv);
                     for (int q = 0; q < n && (int)pairs.size() < want; q++) {
                         u64 z2 = iv[q].y; if (!z2 || inCut(z2) || S.find(z2) >= 0 || tabu(z2)) continue;
@@ -526,6 +530,26 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
                     if ((int)pairs.size() >= want || budget < 0) break;
                 }
                 if ((int)pairs.size() >= want || budget < 0) break;
+            }
+            if (D2DIAG && pairs.empty() && TRDEEP <= 2) {  // 12-18 diag: does an exhaustive depth-2 search find a chain when the budgeted one fails?
+                bool exh = budget < 0; long look = 0, found = 0, firstAt = -1; int ysol = 0;
+                std::vector<int> lost2; for (size_t y = S.ns; y < S.N.size(); y++) if (S.N[y].alive && !GEN[y] && (int)y != v) lost2.push_back((int)y);
+                for (int y : lost2) {
+                    bool yok = false;
+                    for (int w : G) {
+                        int n = invs(S.N[y].v, S.N[w].v, iv);
+                        for (int q = 0; q < n; q++) {
+                            u64 z2 = iv[q].y; if (!z2 || inCut(z2) || S.find(z2) >= 0 || tabu(z2)) continue;
+                            for (int g : G) {
+                                int m = invs(z2, S.N[g].v, iv2); look += m;
+                                for (int r = 0; r < m; r++) { u64 z1 = iv2[r].y; if (z1 && z1 != z2 && !inCut(z1) && S.find(z1) < 0 && !tabu(z1) && P1OK(z1)) { found++; yok = true; if (firstAt < 0) firstAt = look; } }
+                            }
+                        }
+                    }
+                    ysol += yok;
+                }
+                int b = exh ? 0 : 1; D2D_N[b]++; D2D_OK[b] += found > 0; D2D_SOL[b] += found; D2D_LOOK[b] += look; if (firstAt >= 0) D2D_FIRST[b] += firstAt;
+                D2D_LOST[b] += lost2.size(); D2D_YSOL[b] += ysol;
             }
             if (!pairs.empty()) {
                 size_t bi = 0;
@@ -621,6 +645,7 @@ int main(int argc, char **argv) {
     TRBEST_EARLY = argc > 20 ? atoi(argv[20]) : 0;
     D2G = argc > 21 ? atoi(argv[21]) : 16;
     TRPROV = argc > 22 ? atoi(argv[22]) : 0;
+    D2YBUD = argc > 23 ? atol(argv[23]) : 0;
     TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
@@ -724,6 +749,7 @@ int main(int argc, char **argv) {
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
         fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld trbest %ld pbuild %ld dis %ld/%ld dh %ld/%ld/%ld tr %ld/%ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL, TR_BEST, TR_PBUILD, DIS_PN, DIS_NP, DH[0][0], DH[0][1], DH[0][2], DH[1][0], DH[1][1], DH[1][2]);
+        if (D2DIAG) for (int b = 0; b < 2; b++) fprintf(stderr, "D2DIAG %s %s n %ld ok %ld sol %ld look %ld first %ld lost %ld ysol %ld\n", id.c_str(), b ? "nobud" : "budexh", D2D_N[b], D2D_OK[b], D2D_SOL[b], D2D_LOOK[b], D2D_FIRST[b], D2D_LOST[b], D2D_YSOL[b]);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
         printf("\n"); fflush(stdout);
