@@ -623,7 +623,8 @@ static bool targetedReplace(Set &S, const std::vector<int> &nonStart) {
 
 // 12-12: VW_CPU=1 -> time budget in thread CPU seconds (machine shared with other jobs; wall-clock benches are not comparable under load)
 #include <ctime>
-static long DH[2][3] = {{0}};  // 12-17: accepted-move net histogram [other|TR][neg|zero|pos]
+static long DH[2][3] = {{0}};
+static int TRC2 = 0, TRC2SEL = 0; static long C2_N = 0, C2_TRY = 0, C2_OK = 0, C2_NEG = 0, C2_FIN[3] = {0};  // 12-18 21h: chained TR (plateau escape)  // 12-17: accepted-move net histogram [other|TR][neg|zero|pos]
 static const bool USECPU = getenv("VW_CPU") && atoi(getenv("VW_CPU"));
 static double cpuNow() { timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 int main(int argc, char **argv) {
@@ -646,6 +647,8 @@ int main(int argc, char **argv) {
     D2G = argc > 21 ? atoi(argv[21]) : 16;
     TRPROV = argc > 22 ? atoi(argv[22]) : 0;
     D2YBUD = argc > 23 ? atol(argv[23]) : 0;
+    TRC2 = argc > 24 ? atoi(argv[24]) : 0;  // 12-18 21h: after a TR with net >= 0, up to TRC2 more TRs inside the same move
+    TRC2SEL = argc > 25 ? atoi(argv[25]) : 0;  // 0: random v; 1: v among operands/users of values this move added
     TRUMAX = argc > 14 ? atoi(argv[14]) : (1 << 30);  // 12-11: only target v with <= TRUMAX users (negative: >= -TRUMAX users)  // 1: every value added by an accepted move is protected for KLIFE accepts  // accepted moves a KICKed helper is protected from knockout      // tabu tenure (accepted moves) on re-adding removed values
     rng.seed(seed * 7919 + 17);
     std::string l1, l2;
@@ -691,6 +694,25 @@ int main(int argc, char **argv) {
                 bool done = false; int mk = 0;
                 if ((int)(rng() % 100) < trPct) { mk = 1;
                     done = targetedReplace(S, nonStart);
+                    if (done && TRC2 > 0 && closure(S, -1) && S.nalive >= cur) {  // chained TR: judge the composite move
+                        C2_N++;
+                        for (int c = 0; c < TRC2 && S.nalive >= cur; c++) {
+                            std::vector<int> pool;
+                            if (TRC2SEL == 1) {
+                                std::vector<char> near(S.N.size(), 0);
+                                for (int j : MOVEADD) if (j < (int)S.N.size() && S.N[j].alive) {
+                                    for (auto &d : S.N[j].ders) { near[d.a] = 1; near[d.b] = 1; }
+                                    for (size_t y = S.ns; y < S.N.size(); y++) if (S.N[y].alive) for (auto &d : S.N[y].ders) if (d.a == j || d.b == j) { near[y] = 1; break; }
+                                }
+                                for (size_t y = S.ns; y < S.N.size(); y++) if (near[y] && S.N[y].alive && !S.N[y].target) pool.push_back((int)y);
+                            }
+                            if (pool.empty()) pool = aliveIdx(S, false);
+                            if (pool.empty()) break;
+                            size_t mark = JRN.size(); int na = S.nalive; C2_TRY++;
+                            if (targetedReplace(S, pool) && closure(S, -1)) C2_OK++; else { jUndoTo(S, mark, na); closure(S, -1); break; }
+                        }
+                        int dd = S.nalive - cur; C2_FIN[dd < 0 ? 0 : dd == 0 ? 1 : 2]++; if (dd < 0) C2_NEG++;
+                    }
                 } else if (mv < rbPct) {
                     int x = nonStart[rng() % nonStart.size()]; std::vector<int> added;
                     if (rebuildMove(S, x, added)) { pruneUngen(S); knockout(S, added); done = true; }
@@ -749,6 +771,7 @@ int main(int argc, char **argv) {
         int kept = 0; for (u64 v : INIT0) kept += S.find(v) >= 0;
         fprintf(stderr, "kept %d/%zu ", kept, INIT0.size());
         fprintf(stderr, "%s start %d best %d iters %ld acc %ld newbest %ld initSet %d minCur %d cur %d schedFail %d restarts %ld rb %ld/%ld/%ld/%ld tr %ld/%ld/%ld hit %ld vfail %ld d2 %ld/%ld trbest %ld pbuild %ld dis %ld/%ld dh %ld/%ld/%ld tr %ld/%ld/%ld\n", id.c_str(), n, bestN, it, acc, nbest, initSet, minCur, cur, schedFail, nRestart, RB_TRY, RB_1, RB_2, RB_FAIL, TR_TRY, TR_OK, TR_H, TR_CACHEHIT, TR_VFAIL, TR_D2, TR_D2FAIL, TR_BEST, TR_PBUILD, DIS_PN, DIS_NP, DH[0][0], DH[0][1], DH[0][2], DH[1][0], DH[1][1], DH[1][2]);
+        if (TRC2) fprintf(stderr, "TRC2 %s n %ld try %ld ok %ld fin %ld/%ld/%ld\n", id.c_str(), C2_N, C2_TRY, C2_OK, C2_FIN[0], C2_FIN[1], C2_FIN[2]);
         if (D2DIAG) for (int b = 0; b < 2; b++) fprintf(stderr, "D2DIAG %s %s n %ld ok %ld sol %ld look %ld first %ld lost %ld ysol %ld\n", id.c_str(), b ? "nobud" : "budexh", D2D_N[b], D2D_OK[b], D2D_SOL[b], D2D_LOOK[b], D2D_FIRST[b], D2D_LOST[b], D2D_YSOL[b]);
         printf("%s %zu", id.c_str(), best.p.size());
         for (size_t i = 0; i < best.p.size(); i++) printf(" %c %d %d %d", best.ops[i], best.p[i][1], best.p[i][2], best.p[i][3]);
