@@ -290,42 +290,58 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
     }
 
 
-def load_or_init_rotation(gap: dict[str, dict]) -> dict:
+def load_or_init_rotation(gap: dict[str, dict], P: dict | None = None, best: dict[str, list] | None = None, min_waste: float = 15.0) -> dict:
     if ROTATION_PATH.exists():
         rot = json.loads(ROTATION_PATH.read_text())
+        if rot.get("min_waste") == min_waste:
+            return rot
+    # Score all puzzles to skip low-waste (already tight) puzzles unless fresh==1
+    if P is not None and best is not None:
+        scored = []
+        for pid, gr in gap.items():
+            if pid not in P or pid not in best:
+                continue
+            prof = analyze_puzzle(pid, P[pid], best[pid], gr)
+            if prof["waste_score"] >= min_waste or prof["fresh"] == 1:
+                scored.append((prof["waste_score"], prof["resid"], pid))
+        scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        ordered = [pid for _, _, pid in scored]
     else:
-        ordered = [pid for pid, _ in sorted(gap.items(), key=lambda kv: (-kv[1]["fresh"], -kv[1]["prio"]))]
-        rot = {
-            "round": 1,
-            "cursor": 0,
-            "batch_size_default": 50,
-            "total_puzzles_in_round": len(ordered),
-            "queue_order": ordered,
-            "puzzles": {},
-            "batches_completed": 0,
-            "updated_at": "",
-        }
-    return rot
+        ordered = [
+            pid for pid, gr in sorted(gap.items(), key=lambda kv: (-kv[1]["fresh"], -kv[1]["prio"]))
+            if gr["resid"] > 0 or gr["fresh"] == 1 or gr["regpeak"] >= 47
+        ]
+    return {
+        "round": 1,
+        "cursor": 0,
+        "min_waste": min_waste,
+        "batch_size_default": 50,
+        "total_puzzles_in_round": len(ordered),
+        "queue_order": ordered,
+        "puzzles": {},
+        "batches_completed": 0,
+        "updated_at": "",
+    }
 
 
-def select_batch(rot: dict, gap: dict[str, dict], batch_size: int, explicit_ids: list[str] | None) -> list[str]:
+def select_batch(rot: dict, gap: dict[str, dict], batch_size: int, explicit_ids: list[str] | None, P: dict | None = None, best: dict[str, list] | None = None) -> list[str]:
     if explicit_ids:
         return [pid for pid in explicit_ids if pid in gap]
     q = rot.get("queue_order", [])
     cur = int(rot.get("cursor", 0))
     if not q or cur >= len(q):
-        # Advance round! Round 2+ focuses on top 200 highest waste/residual puzzles
+        # Advance round! Round 2+ focuses on top 200 highest waste puzzles (w>=28 priority)
         rot["round"] = int(rot.get("round", 1)) + 1
-        ranked = [
-            pid for pid, _ in sorted(
-                gap.items(),
-                key=lambda kv: (
-                    -kv[1]["fresh"],
-                    -(max(0.0, kv[1]["resid"]) + (5.0 if kv[1]["regpeak"] >= 47 else 0.0)),
-                    -kv[1]["prio"],
-                ),
-            )
-        ]
+        if P is not None and best is not None:
+            scored = []
+            for pid, gr in gap.items():
+                if pid in P and pid in best:
+                    prof = analyze_puzzle(pid, P[pid], best[pid], gr)
+                    scored.append((prof["waste_score"], prof["resid"], pid))
+            scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
+            ranked = [pid for _, _, pid in scored]
+        else:
+            ranked = [pid for pid, _ in sorted(gap.items(), key=lambda kv: (-kv[1]["fresh"], -kv[1]["prio"]))]
         q = ranked[:200] if rot["round"] >= 2 else ranked
         rot["queue_order"] = q
         rot["total_puzzles_in_round"] = len(q)
@@ -440,7 +456,8 @@ def run_toolbox_sweep(
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--batch-size", type=int, default=50, help="Puzzles per run (50 x 2/day = 100/day = 10-day sweep)")
+    ap.add_argument("--batch-size", type=int, default=50, help="Puzzles per run (50 x 2/day = 100/day)")
+    ap.add_argument("--min-waste", type=float, default=15.0, help="Skip low-waste puzzles (<min_waste, unless fresh==1)")
     ap.add_argument("--triage-k", type=int, default=10, help="Top puzzles sent to Layer 2 mini-batches")
     ap.add_argument("--deep-k", type=int, default=2, help="Top big-fish puzzles sent to Layer 3 Carbon dissection")
     ap.add_argument("--run-toolbox", action="store_true", help="Also run 0-token shared toolbox sweep on the batch")
@@ -455,10 +472,10 @@ def main() -> int:
     best = load_progs(ROOT / "outputs" / "best.csv") or dict(floor)
     gap = load_gap()
 
-    rot = load_or_init_rotation(gap)
+    rot = load_or_init_rotation(gap, P, best, min_waste=args.min_waste)
     orig_cursor = rot.get("cursor", 0)
     explicit = [x.strip() for x in args.ids.split(",") if x.strip()] if args.ids else None
-    batch_ids = select_batch(rot, gap, args.batch_size, explicit)
+    batch_ids = select_batch(rot, gap, args.batch_size, explicit, P, best)
 
     t0 = time.time()
     profiles = []
