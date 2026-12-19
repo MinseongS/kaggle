@@ -24,3 +24,6 @@
   (2) **Layer 1 (0토큰 코드, `puzzle_microscope.py`)**: 50문제 전체 수학 프로파일(소인수·GCD·차분·비율·레지48 병목·허브) + 공용 툴박스(`automation/toolbox.json`) 일괄 스윕.
   (3) **Layer 2 (`gemini-helium-high`, 5문제 × 2배치 = 10문제/실행)**: 프로파일 기반 문제별 맞춤 적용·수확 (문제 전용 스크립트는 `outputs/puzzles/<id>/` 에 격리).
   (4) **Layer 3 (`Carbon High → Neon High → Carbon High`, 최상위 대어 2문제/실행)**: 단일 문제 정밀 해부 → 맞춤 구현·검증 → **문제 전용 이득(`PUZZLE_ONLY_WIN`)은 점수만 수확하고, ≥2문제 일반화 확인된 원리만 `research/SHARED_KNOWLEDGE.md` + `automation/toolbox.json` 으로 승격(`PROMOTE_SHARED`)**해 다음 100문제 배치의 0토큰 무기로 복리 축적.
+- 2026-12-20 (사용자 우선 아이디어 등록): 아래 두 가지 수학적 역추적/분해 기법을 **최우선 탐색 후보**로 둔다 (단순 소수 48개 분해 H6 의 실패를 피하는 다중 타깃 공유 버전으로 구현):
+  (A) **역방향 곱셈-앵커 추적 (Backward Multiplicative-Anchor Pursuit)**: `2^k / 3^k`·공용 제곱 사다리(10~15줄)의 곱 조합(`A×B`, `A×B×C`)을 앵커로 두고, 27개 목표에서 거꾸로 `T = anchor ± r` 로 자릿수를 줄여 내려오며 **여러 목표의 역추적 경로가 겹치는 공통 정류장(공용 앵커)**을 뼈대로 채택.
+  (B) **다중 목표 공동 근사 인수분해 (Joint Near-Factorization)**: 목표 1개가 아니라 여러 목표(`T_i ± c_i`, `c_i`는 메모장의 쉬운 수)를 동시에 쪼갰을 때 **여러 목표가 공유하는 큼직한 중간 합성수 인수 `D`**를 찾아 공용 뼈대로 활용 (`smooth` + `shared_cluster` 태그 퍼즐 우선).
