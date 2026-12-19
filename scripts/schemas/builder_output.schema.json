@@ -1,0 +1,70 @@
+{
+  "type": "object",
+  "properties": {
+    "spec_id": {
+      "type": "string",
+      "description": "Matching spec_id from Stage 1 Architect."
+    },
+    "implemented_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Relative paths of files created or modified."
+    },
+    "build_ok": {
+      "type": "boolean",
+      "description": "True if compilation/syntax succeeded cleanly."
+    },
+    "verify_ok": {
+      "type": "boolean",
+      "description": "True if verifier/integrity checks passed with zero invalid outputs."
+    },
+    "smoke_passed": {
+      "type": "boolean",
+      "description": "True if smoke_cmd satisfied smoke_pass_condition."
+    },
+    "ab_ran": {
+      "type": "boolean",
+      "description": "True if ab_bench_cmd was executed (must be false if smoke_passed is false)."
+    },
+    "control_value": {
+      "type": "string",
+      "description": "Measured control baseline metric string (empty string if A/B did not run)."
+    },
+    "candidate_value": {
+      "type": "string",
+      "description": "Measured candidate metric string (empty string if A/B did not run)."
+    },
+    "own_gain_delta": {
+      "type": "number",
+      "description": "Positive number for net improvement over current floor/baseline (e.g., instructions saved vs floor), 0 if none."
+    },
+    "own_artifact_path": {
+      "type": "string",
+      "description": "Path to saved/harvested own output artifact if any, else empty string."
+    },
+    "diagnostics": {
+      "type": "string",
+      "description": "Raw measured metrics, failure breakdown, timings, and edge cases observed."
+    },
+    "promote_command_hint": {
+      "type": "string",
+      "description": "Exact command template suitable for background farm/production if promoted, else empty string."
+    }
+  },
+  "required": [
+    "spec_id",
+    "implemented_files",
+    "build_ok",
+    "verify_ok",
+    "smoke_passed",
+    "ab_ran",
+    "control_value",
+    "candidate_value",
+    "own_gain_delta",
+    "own_artifact_path",
+    "diagnostics",
+    "promote_command_hint"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "slug": "__SLUG__",
+  "type": "tabular",
+  "models": {
+    "architect": "gemini-4-carbon-high",
+    "builder": "gemini-4-neon-high",
+    "judge": "gemini-4-carbon-high"
+  },
+  "timeouts_sec": {
+    "architect": 900,
+    "builder": 1800,
+    "judge": 900
+  },
+  "max_parallel_specs": 1,
+  "max_consecutive_failures_per_family": 2,
+  "max_refines_per_hypothesis": 1,
+  "hooks": {
+    "pre_ops_cmd": "uv run python scripts/state_snapshot.py",
+    "post_promote_cmd": "",
+    "post_run_cmd": ""
+  },
+  "domain_guidance": "Update `type` (tabular/cv/nlp-llm/agent-sim/science) and add competition metric, runtime limits, CV split, and high-leverage hypotheses here.",
+  "builder_notes": "- Manage Python with `uv run` / `uv add`.\n- Always compute deterministic local CV before any submission.\n- Wrap heavy CPU/GPU benchmarks with `python3 ../../scripts/bench_lock.py <cmd>`.",
+  "git_paths": [
+    "competitions/__SLUG__/DIRECTIVES.md",
+    "competitions/__SLUG__/DAILY.md",
+    "competitions/__SLUG__/HYPOTHESES.md",
+    "competitions/__SLUG__/EXPERIMENTS.md",
+    "competitions/__SLUG__/automation",
+    "competitions/__SLUG__/research",
+    "competitions/__SLUG__/scripts",
+    "competitions/__SLUG__/src",
+    "competitions/__SLUG__/cpp",
+    "insights/inbox/__SLUG__.md"
+  ]
+}

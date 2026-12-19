@@ -1,0 +1,72 @@
+{
+  "families": {
+    "vwalk-tr-local-tweaks": {
+      "status": "LOCKED",
+      "consecutive_failures": 8,
+      "wins": 0,
+      "reason": "e027-e040 exhausted TR selection, P1 cache/provenance, depth-2 completeness/MITM, and TR chain tweaks; vwalk v3 frozen at 14.2% recovery as harvest baseline only.",
+      "locked_at": "2026-12-18 21:00",
+      "updated_at": "2026-12-19 22:45"
+    },
+    "single-target-private-cone-mitm": {
+      "status": "LOCKED",
+      "consecutive_failures": 2,
+      "wins": 0,
+      "reason": "H3: depth<=5 complete search on 546 private cones found 0 improvements; all gains must come from the shared backbone (54.7% of values).",
+      "locked_at": "2026-12-01 21:00",
+      "updated_at": "2026-12-19 22:45"
+    },
+    "posthoc-register-rescheduler": {
+      "status": "LOCKED",
+      "consecutive_failures": 2,
+      "wins": 0,
+      "reason": "H4: SA peak 57-68 and exact window DFS TIMEOUT/INFEASIBLE (0/6 repair, 0/4 walls). Live register order must be coupled inside synthesis/search, never decoupled post-hoc.",
+      "locked_at": "2026-12-04 21:00",
+      "updated_at": "2026-12-19 22:45"
+    },
+    "1op-target-graph-toolkit": {
+      "status": "LOCKED",
+      "consecutive_failures": 2,
+      "wins": 0,
+      "reason": "H2: 996/1000 puzzles have 0 constants linking >=3 targets by 1-op; backbone 60s on fresh 38 puzzles gave 0 gain.",
+      "locked_at": "2026-12-03 20:30",
+      "updated_at": "2026-12-19 22:45"
+    },
+    "generator-prime-basis-recovery": {
+      "status": "LOCKED",
+      "consecutive_failures": 2,
+      "wins": 0,
+      "reason": "H6: multiplicative smooth prime basis lower bound (35.7k) > frontier (33,190); shared q*B+r targets already within analytic cost.",
+      "locked_at": "2026-12-03 21:00",
+      "updated_at": "2026-12-19 22:45"
+    },
+    "1op-acyclic-backbone-cover": {
+      "status": "LOCKED",
+      "consecutive_failures": 2,
+      "wins": 0,
+      "reason": "H7: exact 1-op minimum cover strictly shorter than original bundle always created DAG cycles (0 valid strict gains in ~3 CPU-h).",
+      "locked_at": "2026-12-01 09:00",
+      "updated_at": "2026-12-19 22:45"
+    },
+    "naive-greedy-seed-s0": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "H5 M0 run 1 (h5m0): constructor v0 seeds stalled at 1.15-2.3x floor under vwalk v3 (reg wall on 4/10 + set stall on 6/10). Next attempt must use live<=48 register-aware cumulative-gain constructor (e.g. Hcub) before spending run 2.",
+      "updated_at": "2026-12-19 09:19"
+    }
+  },
+  "refines": {},
+  "pending_refines": {},
+  "history": [
+    {
+      "at": "2026-12-19 09:19",
+      "spec_id": "h5m0",
+      "hypothesis_id": "H5",
+      "family_id": "naive-greedy-seed-s0",
+      "verdict": "KILL",
+      "own_gain_delta": 0,
+      "override_note": "Historical seed prior to AGY pipeline migration"
+    }
+  ]
+}

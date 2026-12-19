@@ -1,0 +1,87 @@
+{
+  "type": "object",
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "description": "One verdict entry per evaluated spec.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "spec_id": {
+            "type": "string",
+            "description": "Spec ID being judged."
+          },
+          "hypothesis_id": {
+            "type": "string",
+            "description": "Hypothesis ID from spec."
+          },
+          "family_id": {
+            "type": "string",
+            "description": "Family ID from spec."
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["KILL", "REFINE_ONCE", "PROMOTE"],
+            "description": "Strict gate decision."
+          },
+          "falsified_assumption": {
+            "type": "string",
+            "description": "Which core assumption was falsified (or empty string if PROMOTE)."
+          },
+          "assumption_source": {
+            "type": "string",
+            "enum": ["measured", "estimated", "public_claim", "none"],
+            "description": "Origin of the assumption evaluated."
+          },
+          "next_refine_note": {
+            "type": "string",
+            "description": "Concrete single bugfix/bottleneck instruction if REFINE_ONCE, else empty string."
+          },
+          "farm_enabled": {
+            "type": "boolean",
+            "description": "True only when verdict is PROMOTE and this solver should be added/updated in farm_portfolio.json."
+          },
+          "farm_name": {
+            "type": "string",
+            "description": "Short unique solver name for farm_portfolio.json (empty if farm_enabled is false)."
+          },
+          "farm_cmd_template": {
+            "type": "string",
+            "description": "Command template for farm.py (empty if farm_enabled is false)."
+          },
+          "farm_segment": {
+            "type": "string",
+            "description": "Target puzzle segment name for farm.py (e.g., fresh_and_top_prio, regwall, maze, all)."
+          },
+          "farm_secs_per_puzzle": {
+            "type": "number",
+            "description": "Default CPU seconds per puzzle for farm.py (0 if farm_enabled is false)."
+          }
+        },
+        "required": [
+          "spec_id",
+          "hypothesis_id",
+          "family_id",
+          "verdict",
+          "falsified_assumption",
+          "assumption_source",
+          "next_refine_note",
+          "farm_enabled",
+          "farm_name",
+          "farm_cmd_template",
+          "farm_segment",
+          "farm_secs_per_puzzle"
+        ]
+      }
+    },
+    "docs_updated": {
+      "type": "boolean",
+      "description": "True if EXPERIMENTS.md / HYPOTHESES.md (and RETRO/weekly/inbox as required) were updated."
+    },
+    "summary_ko_5lines": {
+      "type": "string",
+      "description": "Concise Korean summary (at most 5 lines): score/rank/cuts/gaps, own gain, spec verdicts, submission/farm status, next step."
+    }
+  },
+  "required": ["decisions", "docs_updated", "summary_ko_5lines"]
+}

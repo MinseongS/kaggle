@@ -1,0 +1,112 @@
+{
+  "type": "object",
+  "properties": {
+    "diagnosis": {
+      "type": "string",
+      "description": "Concise root-cause diagnosis of current progress, bottleneck segment, and why past approaches stalled."
+    },
+    "tracks_to_retire": {
+      "type": "array",
+      "description": "Exhausted family_ids to lock immediately before running new experiments.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "family_id": {
+            "type": "string",
+            "description": "Stable kebab-case identifier of the algorithmic family to lock."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Evidence-backed reason for retiring this family."
+          }
+        },
+        "required": ["family_id", "reason"]
+      }
+    },
+    "specs": {
+      "type": "array",
+      "description": "One or more orthogonal experiment specifications for Stage 2 Builder to implement and test.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "spec_id": {
+            "type": "string",
+            "description": "Short unique spec ID (e.g., s20261219-subdag-lns-a)."
+          },
+          "hypothesis_id": {
+            "type": "string",
+            "description": "Hypothesis ID (e.g., H8 or H5-r2)."
+          },
+          "family_id": {
+            "type": "string",
+            "description": "Algorithmic family ID; MUST NOT match any LOCKED family in track_ledger.json."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short descriptive title of the experiment."
+          },
+          "pre_mortem": {
+            "type": "string",
+            "description": "Explicitly contrast against previously rejected/locked families and state how this avoids their failure modes."
+          },
+          "target_segment": {
+            "type": "string",
+            "description": "Specific puzzle or data segment targeted (with counts/IDs or selection rule)."
+          },
+          "files_to_touch": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Relative file paths under the competition directory that Builder should create or edit."
+          },
+          "algorithm_spec": {
+            "type": "string",
+            "description": "Detailed, unambiguous mathematical/algorithmic specification ready for direct implementation."
+          },
+          "verify_cmd": {
+            "type": "string",
+            "description": "Command to compile/verify correctness (e.g., build + verify.py)."
+          },
+          "smoke_cmd": {
+            "type": "string",
+            "description": "Fast smoke test command run before full A/B benchmark."
+          },
+          "smoke_pass_condition": {
+            "type": "string",
+            "description": "Concrete numeric/boolean pass condition required before running ab_bench_cmd."
+          },
+          "ab_bench_cmd": {
+            "type": "string",
+            "description": "Fixed-budget A/B comparison command against control baseline."
+          },
+          "kill_threshold": {
+            "type": "string",
+            "description": "Objective criterion under which Judge must KILL this experiment."
+          },
+          "promote_threshold": {
+            "type": "string",
+            "description": "Objective criterion under which Judge must PROMOTE this experiment to farm/production."
+          }
+        },
+        "required": [
+          "spec_id",
+          "hypothesis_id",
+          "family_id",
+          "title",
+          "pre_mortem",
+          "target_segment",
+          "files_to_touch",
+          "algorithm_spec",
+          "verify_cmd",
+          "smoke_cmd",
+          "smoke_pass_condition",
+          "ab_bench_cmd",
+          "kill_threshold",
+          "promote_threshold"
+        ]
+      }
+    }
+  },
+  "required": ["diagnosis", "tracks_to_retire", "specs"]
+}

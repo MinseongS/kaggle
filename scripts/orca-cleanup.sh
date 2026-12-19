@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 끝난 Orca 자동화 run 의 터미널을 닫는다 (claude 세션이 계속 쌓이는 것 방지).
+# 끝난 Orca 자동화 run 의 터미널을 닫는다 (Antigravity/에이전트 세션이 계속 쌓이는 것 방지).
 # 자동화 precheck 로 쓴다. 어떤 경우에도 exit 0 (precheck 실패로 run 이 건너뛰어지지 않게).
 orca automations runs --limit 200 --json 2>/dev/null | python3 -c '
 import json, sys

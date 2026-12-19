@@ -1,0 +1,37 @@
+{
+  "slug": "santa-2026",
+  "type": "agent-sim",
+  "models": {
+    "architect": "gemini-4-carbon-high",
+    "builder": "gemini-4-neon-high",
+    "judge": "gemini-4-carbon-high"
+  },
+  "timeouts_sec": {
+    "architect": 900,
+    "builder": 1800,
+    "judge": 900
+  },
+  "max_parallel_specs": 2,
+  "max_consecutive_failures_per_family": 2,
+  "max_refines_per_hypothesis": 1,
+  "hooks": {
+    "pre_ops_cmd": "bash scripts/daily.sh && uv run python scripts/santa_state.py && uv run python src/santa/farm.py ensure-running",
+    "post_promote_cmd": "bash scripts/daily.sh && uv run python src/santa/farm.py ensure-running",
+    "post_run_cmd": "uv run python src/santa/farm.py ensure-running"
+  },
+  "domain_guidance": "santa-2026 is exact straight-line arithmetic program length minimization across 1,000 puzzles (48 registers, public/private identical: local verify.py score == LB). Floor ~124,308 vs #1 ~119,490 (gap ~-4,818; top teams broke away from the public triwalk local plateau).\n\nCRITICAL ARCHITECTURAL PIVOT: Track E (`vwalk` TR local tweaks) is FROZEN and LOCKED at 14.2% recovery. Do NOT propose any more `vwalk` TR selection/cache/completeness/chain tweaks.\n\nPRIORITIZE RADICALLY DIFFERENT, REGISTER-COUPLED ALGORITHMIC PARADIGMS:\n1. **Topological Sub-DAG Window LNS / Exact Re-synthesis with Live<=48 Boundary**: Pick a contiguous window [a..b] of instructions (or a topological cut-slice spanning multiple shared values), compute exact entry live set L_in and required exit live set L_out (values read after b or unreached targets), and synthesize a strictly shorter valid sequence (<= b-a) respecting 48 registers at every step via beam/IDS/meet-in-the-middle/CP-SAT or dynamic programming.\n2. **Register-Bounded Joint Multi-Target Constructor (Hcub / Cumulative-Gain + Beam)**: For H5 run 2 or fresh-basin synthesis, build from scratch while enforcing live<=48 inside the construction state (never post-hoc!). Score intermediate candidates by total distance drop across ALL remaining targets minus register-pressure penalty.\n3. **Register-Pressure-Coupled Annealing / Rematerialization-Aware Search on `regwall_peak47` puzzles**: On the ~286 peak>=47 puzzles, allow controlled recomputation / register-eviction moves directly inside a sequence-based (not pure set-based) state where every accepted state is already a legal 48-register program.\n4. **Multi-Lineage / Crossover / Shared-Prefix Hybridization**: Combine subprograms from distinct programs in the local pool (`data/pub/santa-2026-frontier-history-pool` + `outputs/floor_apache.csv`) via exact DAG splicing with live<=48 repair inside the splice window.\n5. **Small-Constant / Value-Limit-Aware Division Moves** on `high_target_limit_85pct` puzzles.\n\nAlways target a specific `gap.csv` segment (e.g., 10-20 puzzles from `regwall_peak47`, `planted_maze_L94_b1`, `fresh`, or `high_target_limit_85pct`). Make `smoke_cmd` fast (<60s wall) and `ab_bench_cmd` wrapped in `python3 ../../scripts/bench_lock.py ...` with deterministic `VW_CPU=1` budget. Note: `data/pub/santa-2026-frontier-history-pool` is cached locally (remote returns 403); never delete it.",
+  "builder_notes": "- Compile C++ with `g++ -O3 -std=c++20 -march=native` into `bin/<name>` (note: `*.bin` is gitignored, `bin/` binaries stay local).\n- Reuse `cpp/core.h` where helpful and verify EVERY candidate program with `src/santa/verify.py` (`check()`). Zero invalid programs allowed.\n- If any run produces a CSV of candidate programs `(id,program)`, immediately run `uv run python src/santa/harvest_own.py <csv> --tag <spec_id>` to capture any per-puzzle improvement beating `outputs/floor_apache.csv` into `outputs/own/`.\n- Wrap CPU-heavy A/B benchmarks with `python3 ../../scripts/bench_lock.py <cmd>` so Track C farm pauses automatically and measurements stay noise-free.\n- Never edit or run `outputs/dashboard/` or `dashboard/`.",
+  "git_paths": [
+    "competitions/santa-2026/DIRECTIVES.md",
+    "competitions/santa-2026/DAILY.md",
+    "competitions/santa-2026/REVIEW.md",
+    "competitions/santa-2026/HYPOTHESES.md",
+    "competitions/santa-2026/EXPERIMENTS.md",
+    "competitions/santa-2026/automation",
+    "competitions/santa-2026/research",
+    "competitions/santa-2026/scripts",
+    "competitions/santa-2026/src",
+    "competitions/santa-2026/cpp",
+    "insights/inbox/santa-2026.md"
+  ]
+}

@@ -23,7 +23,16 @@
 - 금 컷은 하루 ~−85, 바닥은 ~−17 로 움직여 금 갭이 하루 ~70씩 벌어진다 → 마감 금 갭 추정 ≈ −3,000 이상. 은 갭은 −100~−300 수준으로 추정.
 - 단계: 1차 은(자체 ≥ −300, 12월 내) → 2차 금(≥ −3,000, D 트랙 돌파 필요). 최종 목표 1위(DIRECTIVES)는 유지하되 판정은 단계별로.
 
-## 활성 트랙 (병행, 우선순위 E > A > C > D)
+## 활성 트랙 (2026-12-19 AGY 4단계 파이프라인 전환 후)
+- **운영 전환 (12-19)**: 12-12 체크포인트 미달 후 "사용자 판단 대기" 데드락을 해소하기 위해 Antigravity 4단계 파이프라인(`Stage 0 Ops → Stage 1 Carbon Architect → Stage 2 Neon Builder → Stage 3 Carbon Judge`)과 `automation/track_ledger.json` 자율 2연속 실패 서킷 브레이커를 도입.
+- **E — 자체 엔진 `cpp/vwalk.cpp` [동결·잠금: `vwalk-tr-local-tweaks`]**: 공식 60s×2 `vwalk-v3` recov 14.2% / redisc 14.5%. TR 선택(e033–e035)·처리량(e036)·깊이2 완전성(e039)·TR 연쇄(e040) 전부 소진되어 미세 변형을 영구 잠금하고 **트랙 C 팜 베이스라인으로만** 사용.
+- **A — 이득 출처 분석 [A2 완료]**: A1(12-05) 공개 −1 = 값 ~40% 교체 표류. A2(12-18) `src/santa/gap.py` → `outputs/gap.csv` (잔차 vs 이후 공개 감소 Spearman 0.53) 완료, Stage 0 `scripts/santa_state.py` 에서 매 실행 갱신.
+- **C — 상시 연산 `src/santa/farm.py` [가동]**: `nice 15`, 6코어 저우선순위 상주 팜. `automation/farm_portfolio.json` (초기: `vwalk-v3`, `fresh_and_top_prio`, UCB 수율 가중) 기반 자동 수확 → `outputs/own/farm-best.csv`. Stage 2 벤치 실행 시 `/tmp/agy-bench.active` 감지해 자동 일시정지.
+- **D — 구조적으로 다른 새 패러다임 [최우선 탐색 슬롯 ×2]**: 판정은 "같은 CPU 에서 기준선 대비 하강 곡선" 또는 "바닥 대비 검증된 자체 이득(`own_gain_delta > 0`)".
+  - **H5 다른 basin 시드**: M0 run 1/2 (`h5m0`, 12-19) 음성 — 자체 구성기 v0 시드는 vwalk v3 로 바닥 1.15–2.3× 정체(큰 4퍼즐 레지 벽, 6퍼즐 집합 정체). 남은 run 2 는 **구성 중 live≤48 을 유지하는 누적 이득 구성기(Hcub 등)** 시드 품질(바닥 ≤1.1×)을 먼저 확인한 뒤에만 사용.
+  - **새 후보 방향 (Stage 1 Carbon 이 직교 스펙으로 발상·개설)**: (1) 위상 Sub-DAG 창 재합성 LNS (입/출구 live 집합 경계 정확 보존 + 48레지 내장 창 탐색), (2) 레지 압력 결합 순서 기반 annealing (`regwall_peak47` 대상, 제어된 재계산 포함), (3) 풀/바닥 다계보 DAG 스플라이싱 교차, (4) `high_target_limit_85pct` 나눗셈 특화 이동.
+
+## (참고) 이전 E 트랙 상세 이력 (동결 전 기록)
 - **E — 자체 엔진 `cpp/vwalk.cpp` (기존 H1, 장기 인프라)**. 실행 2회 예산 규칙 대신 **날짜 체크포인트**로 관리. 세션이 바뀌어도 이어지도록 진행 상태·다음 단계를 `research/engine/PLAN.md` 에 유지.
   - **E0 완료 (12-05 09시)**: walk v1 기준선 recov 2.7% / redisc 1.6%. vwalk v0(집합+정확 knockout) 작성, 개발 벤치 redisc 8.1%. 상세 `research/engine/PLAN.md`, `BENCH.md`.
   - **E1 진행 (12-05 21시)**: vwalk v1 처리량 6–7배(비트 병렬 knockout, undo 저널), 60s×2 recov 4.3% / redisc 9.7%. 회수율은 처리량으로 안 오름 — 시작 값 85–87% 불변의 **갇힘**이 병목. Rebuild/tabu/온도/slack 보호 변형 모두 대조군 이하(인자로 남김). 다음: 뼈대 값 겨냥 대체 이동(사용처 전부에 대안 helper 를 최소 커버로 붙이고 제거).

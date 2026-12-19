@@ -20,3 +20,4 @@
 - Kaggle 작업(다운로드/제출/커널 push)은 `kaggle` CLI, 디스커션·노트북·리더보드 탐색 등 CLI로 안 되는 건 ego-browser.
 - Python은 uv로만 관리 (`uv add`, `uv run`). 코드 대회는 Kaggle 이미지의 라이브러리 버전에 맞춘다.
 - C/C++ 가 필요하면 해당 대회 폴더의 `cpp/`에 둔다 (numba로 충분한지 먼저 검토).
+- **자동화 (2026-12-19 전환)**: 대회 일일/주기 자동화는 Antigravity 4단계 파이프라인(`scripts/agy_pipeline.py`)으로 운영한다. 상세 규칙은 `AGENTS.md` 및 `.agents/skills/kaggle-pipeline/SKILL.md` 참조 (Stage 1/3 `gemini-4-carbon-high`, Stage 2 `gemini-4-neon-high`, 자율 2연속 실패 `LOCKED`).
