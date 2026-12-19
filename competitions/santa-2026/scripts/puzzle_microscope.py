@@ -49,6 +49,75 @@ def _primes_upto(n: int) -> list[int]:
 PRIMES_1000 = _primes_upto(1000)
 
 
+def lll_small_relations(targets: list[int], max_dim: int = 8) -> tuple[int, list]:
+    """Fast LLL lattice reduction on up to `max_dim` targets to detect hidden small linear relations Σ c_i T_i = r."""
+    n = min(len(targets), max_dim)
+    if n < 3:
+        return 0, []
+    # Pick evenly spaced targets (or largest) to probe
+    ts = targets[-n:]
+    max_t = max(ts)
+    max_bits = math.log2(max(max_t, 2))
+    # Build (n) vectors of dim (n+1): [scale * T_i, 0, ..., W, ..., 0]
+    W = max(1, int(max_t ** 0.35))
+    B = []
+    for i, t in enumerate(ts):
+        v = [0] * (n + 1)
+        v[0] = t
+        v[i + 1] = W
+        B.append(v)
+
+    def dot(u, v):
+        return sum(a * b for a, b in zip(u, v))
+
+    def gram_schmidt(basis):
+        m = len(basis)
+        ortho = []
+        mu = [[0.0] * m for _ in range(m)]
+        norm2 = [0.0] * m
+        for i in range(m):
+            v = [float(x) for x in basis[i]]
+            for j in range(i):
+                if norm2[j] > 1e-18:
+                    mu[i][j] = sum(basis[i][k] * ortho[j][k] for k in range(len(v))) / norm2[j]
+                    for k in range(len(v)):
+                        v[k] -= mu[i][j] * ortho[j][k]
+            ortho.append(v)
+            norm2[i] = sum(x * x for x in v)
+        return mu, norm2
+
+    mu, norm2 = gram_schmidt(B)
+    k = 1
+    iters = 0
+    while k < n and iters < 250:
+        iters += 1
+        for j in range(k - 1, -1, -1):
+            if abs(mu[k][j]) > 0.5:
+                q = round(mu[k][j])
+                if q != 0:
+                    B[k] = [B[k][idx] - q * B[j][idx] for idx in range(n + 1)]
+                    mu, norm2 = gram_schmidt(B)
+        if norm2[k] >= (0.75 - mu[k][k - 1] ** 2) * norm2[k - 1]:
+            k += 1
+        else:
+            B[k], B[k - 1] = B[k - 1], B[k]
+            mu, norm2 = gram_schmidt(B)
+            k = max(k - 1, 1)
+
+    hits = []
+    for v in B:
+        coeffs = [v[i + 1] // W for i in range(n)]
+        l1 = sum(abs(c) for c in coeffs)
+        nnz = sum(1 for c in coeffs if c != 0)
+        if nnz >= 2 and l1 <= 12:
+            rem = abs(v[0])
+            rem_bits = math.log2(rem + 1)
+            if rem_bits <= max_bits - 14:
+                hits.append([coeffs, rem, round(max_bits - rem_bits, 1)])
+    hits.sort(key=lambda x: -x[2])
+    return len(hits), hits[:3]
+
+
 def is_smooth_near(x: int, window: int = 20) -> bool:
     for d in range(-window, window + 1):
         v = x + d
@@ -179,6 +248,15 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
 
     shared_backbone = []
     private_cone = 0
+    # Track last step each instruction node is read to measure hub lifespan
+    node_last_read = [step for step in range(L)]
+    for step, (pa, pb) in enumerate(parents):
+        if pa >= 0 and step > node_last_read[pa]:
+            node_last_read[pa] = step
+        if pb >= 0 and step > node_last_read[pb]:
+            node_last_read[pb] = step
+
+    hub_lifespans = []
     for step in range(L):
         val = values[step]
         if val in target_set:
@@ -186,10 +264,13 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         c = len(dep_targets[step])
         if c >= 2:
             shared_backbone.append((c, step, val))
+            hub_lifespans.append(node_last_read[step] - step)
         elif c == 1:
             private_cone += 1
     shared_backbone.sort(reverse=True)
     top_hubs = [{"step": st, "val": v, "targets_hit": c} for c, st, v in shared_backbone[:5]]
+    hub_life_avg = round(sum(hub_lifespans) / max(1, len(hub_lifespans)), 1)
+    hub_life_max = max(hub_lifespans) if hub_lifespans else 0
 
     # 2) Number-theoretic target probes (fast O(nt^2))
     nt = len(targets)
@@ -218,6 +299,39 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
     smooth_hits = sum(1 for t in targets if is_smooth_near(t, window=20)) if nt <= 45 else 0
     smooth_frac = round(smooth_hits / max(1, nt), 3)
 
+    # 2b) Five extra zero-token mathematical probes
+    # (1) LLL hidden linear relations Σ c_i T_i ≈ 0 (saves >=14 bits)
+    lll_cnt, lll_sample = lll_small_relations(targets, max_dim=8)
+
+    # (2) Shared Base-B Horner top-prefix collisions
+    med_t = targets[nt // 2] if nt else 1
+    cand_bases = [1 << 16, 1 << 20, 1 << 24, max(2, int(med_t ** 0.5))]
+    horner_best = 0
+    for B_base in cand_bases:
+        if B_base < 16:
+            continue
+        qs = sorted(t // B_base for t in targets)
+        # count targets whose top prefix is within ±2 of another target's prefix
+        hits_q = sum(1 for idx in range(1, len(qs)) if qs[idx] - qs[idx - 1] <= 2)
+        if hits_q > horner_best:
+            horner_best = hits_q
+
+    # (3) Target-to-target chaining jumps (consecutive T_i - T_{i-1} saves >=8 bits)
+    chain_jumps = 0
+    for idx in range(1, nt):
+        diff = targets[idx] - targets[idx - 1]
+        if diff > 0 and math.log2(diff) <= math.log2(targets[idx]) - 8:
+            chain_jumps += 1
+
+    # (4) Division-assisted scaling headroom (k*T <= value_limit for k>=2)
+    div_mult_room = lim // max(1, targets[-1]) if targets else 1
+    div_smooth_hits = 0
+    if div_mult_room >= 2 and nt <= 45:
+        k_max = min(5, div_mult_room)
+        for t in targets:
+            if any(is_smooth_near(k * t, window=10) for k in range(2, k_max + 1)):
+                div_smooth_hits += 1
+
     # 3) Tags & composite waste score
     regpeak = max(live_curve) if live_curve else len(starts)
     resid = float(gap_row.get("resid", 0.0))
@@ -243,6 +357,16 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         tags.append("high_resid")
     if basins >= 2:
         tags.append("multi_lineage")
+    if lll_cnt >= 1:
+        tags.append("lll_hit")
+    if horner_best >= max(3, nt // 4):
+        tags.append("horner_prefix")
+    if chain_jumps >= 3:
+        tags.append("target_chain")
+    if div_mult_room >= 2:
+        tags.append("div_room")
+    if regpeak >= 45 and hub_life_max >= int(0.65 * L) and hub_life_avg >= int(0.32 * L):
+        tags.append("long_lifespan")
 
     waste_score = round(
         max(0.0, resid) * 2.0
@@ -283,6 +407,14 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         "shared_gcds_sample": shared_gcds[:4],
         "near_ratios_cnt": len(near_ratios),
         "near_ratios_sample": near_ratios[:4],
+        "lll_cnt": lll_cnt,
+        "lll_sample": lll_sample,
+        "horner_prefix_hits": horner_best,
+        "chain_jumps": chain_jumps,
+        "div_mult_room": div_mult_room,
+        "div_smooth_hits": div_smooth_hits,
+        "hub_life_avg": hub_life_avg,
+        "hub_life_max": hub_life_max,
         "basins": basins,
         "fresh": fresh,
         "tags": tags,
