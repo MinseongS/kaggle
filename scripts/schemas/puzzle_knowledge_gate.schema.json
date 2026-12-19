@@ -1,0 +1,68 @@
+{
+  "type": "object",
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "spec_id": {
+            "type": "string"
+          },
+          "family_id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["KILL", "PUZZLE_ONLY_WIN", "PROMOTE_SHARED"],
+            "description": "KILL if 0 gain; PUZZLE_ONLY_WIN if improved specific puzzle(s) only; PROMOTE_SHARED if verified reusable across >=2 puzzles or segment."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "shared_knowledge_entry": {
+            "type": "string",
+            "description": "One-line Korean shared knowledge rule ONLY when verdict is PROMOTE_SHARED, else empty string."
+          },
+          "toolbox_enabled": {
+            "type": "boolean"
+          },
+          "toolbox_name": {
+            "type": "string"
+          },
+          "toolbox_cmd_template": {
+            "type": "string",
+            "description": "Command template taking stdin puzzle+program with {secs} and {seed}, or empty string."
+          },
+          "toolbox_applies_tag": {
+            "type": "string",
+            "description": "Tag filter in microscope (e.g. all, regwall, maze, high_ratio, shared_cluster, smooth, fresh)."
+          },
+          "toolbox_secs": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "spec_id",
+          "family_id",
+          "verdict",
+          "reason",
+          "shared_knowledge_entry",
+          "toolbox_enabled",
+          "toolbox_name",
+          "toolbox_cmd_template",
+          "toolbox_applies_tag",
+          "toolbox_secs"
+        ]
+      }
+    },
+    "docs_updated": {
+      "type": "boolean"
+    },
+    "summary_ko_5lines": {
+      "type": "string",
+      "description": "Korean summary <= 5 lines: rotation progress (N/1000), Layer 1/2/3 gains, promoted shared knowledge, submission status, next batch focus."
+    }
+  },
+  "required": ["verdicts", "docs_updated", "summary_ko_5lines"]
+}

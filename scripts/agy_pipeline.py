@@ -841,23 +841,40 @@ def cmd_run(args: argparse.Namespace) -> int:
 
         for idx, spec in enumerate(valid_specs, start=1):
             b_prompt = build_builder_prompt(cdir, cfg, spec, run_ts)
-            b_res = run_agy_headless(
-                prompt=b_prompt,
-                model=builder_model,
-                schema_path=builder_schema,
-                cwd=cdir,
-                timeout_sec=builder_timeout,
-                stage_name=f"stage2-builder-{idx}:{spec['spec_id']}",
-                save_path=run_dir / f"stage2_builder_{idx}_{spec['spec_id']}.json",
-            )
-            stage_stats.append({
-                "stage": f"stage2-builder-{idx}:{spec['spec_id']}",
-                "model": builder_model,
-                "duration_seconds": b_res["duration_seconds"],
-                "usage": b_res["usage"],
-                "conversation_id": b_res["conversation_id"],
-            })
-            builder_results.append(b_res["structured"])
+            try:
+                b_res = run_agy_headless(
+                    prompt=b_prompt,
+                    model=builder_model,
+                    schema_path=builder_schema,
+                    cwd=cdir,
+                    timeout_sec=builder_timeout,
+                    stage_name=f"stage2-builder-{idx}:{spec['spec_id']}",
+                    save_path=run_dir / f"stage2_builder_{idx}_{spec['spec_id']}.json",
+                )
+                stage_stats.append({
+                    "stage": f"stage2-builder-{idx}:{spec['spec_id']}",
+                    "model": builder_model,
+                    "duration_seconds": b_res["duration_seconds"],
+                    "usage": b_res["usage"],
+                    "conversation_id": b_res["conversation_id"],
+                })
+                builder_results.append(b_res["structured"])
+            except Exception as exc:
+                print(f"[stage2-builder-{idx}:{spec['spec_id']}] WARN failed/timeout: {exc}", file=sys.stderr, flush=True)
+                builder_results.append({
+                    "spec_id": spec["spec_id"],
+                    "implemented_files": [],
+                    "build_ok": False,
+                    "verify_ok": False,
+                    "smoke_passed": False,
+                    "ab_ran": False,
+                    "control_value": "",
+                    "candidate_value": "",
+                    "own_gain_delta": 0,
+                    "own_artifact_path": "",
+                    "diagnostics": f"builder timeout/error: {str(exc)[:400]}",
+                    "promote_command_hint": "",
+                })
 
         save_json(run_dir / "stage2_results.json", builder_results)
 

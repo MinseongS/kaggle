@@ -1,0 +1,60 @@
+{
+  "type": "object",
+  "properties": {
+    "batch_id": {
+      "type": "string",
+      "description": "Mini-batch identifier."
+    },
+    "puzzle_results": {
+      "type": "array",
+      "description": "One entry per puzzle attempted in this mini-batch.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "puzzle_id": {
+            "type": "string"
+          },
+          "start_len": {
+            "type": "integer"
+          },
+          "best_len": {
+            "type": "integer"
+          },
+          "gain": {
+            "type": "integer",
+            "description": "Instructions saved vs start_len (>= 0)."
+          },
+          "technique_used": {
+            "type": "string",
+            "description": "Concise name of tailored technique or toolbox combo tried."
+          },
+          "puzzle_specific_note": {
+            "type": "string",
+            "description": "What worked or why this specific puzzle resisted improvement."
+          },
+          "artifact_path": {
+            "type": "string",
+            "description": "Path under outputs/own/ if gain > 0, else empty string."
+          }
+        },
+        "required": [
+          "puzzle_id",
+          "start_len",
+          "best_len",
+          "gain",
+          "technique_used",
+          "puzzle_specific_note",
+          "artifact_path"
+        ]
+      }
+    },
+    "cross_puzzle_observations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Recurring structural bottlenecks or shared opportunities spotted across >=2 puzzles in this batch."
+    }
+  },
+  "required": ["batch_id", "puzzle_results", "cross_puzzle_observations"]
+}

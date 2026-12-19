@@ -14,6 +14,13 @@
   "max_parallel_specs": 2,
   "max_consecutive_failures_per_family": 2,
   "max_refines_per_hypothesis": 1,
+  "per_puzzle": {
+    "batch_size_per_run": 50,
+    "triage_k": 10,
+    "deep_k": 2,
+    "layer2_model": "gemini-helium-high",
+    "layer2_timeout_sec": 720
+  },
   "hooks": {
     "pre_ops_cmd": "bash scripts/daily.sh && uv run python scripts/santa_state.py && uv run python src/santa/farm.py ensure-running",
     "post_promote_cmd": "bash scripts/daily.sh && uv run python src/santa/farm.py ensure-running",

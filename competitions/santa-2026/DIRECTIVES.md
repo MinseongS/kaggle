@@ -19,3 +19,8 @@
   (4) **Stage 3 Judge (`gemini-4-carbon-high`)**: 냉정한 판정(`KILL`/`REFINE_ONCE`/`PROMOTE`). **자율 서킷 브레이커 권한 부여**: 12-12 같은 '사용자 판단 대기' 데드락을 없애고, 같은 `family_id` 2회 연속 실패 시 코드가 자동 `LOCKED`, `REFINE_ONCE` 는 가설당 1회 상한(2회차는 자동 `KILL`)으로 강제 전환한다.
   (5) 기존 트랙 E(`vwalk` TR 미세 변형)는 `v3` 를 상시 연산(트랙 C) 베이스라인으로 동결·잠금하고, 연구 슬롯은 **구조적으로 다른 패러다임**(레지 경계 포함 Sub-DAG 창 재합성, 레지≤48 내장 Hcub/공동 구성기, 순서-레지 결합 이동, 다계보 교차 등)에 즉시 투입한다.
   (6) 주간 점검(`REVIEW.md`)은 사용자가 방향을 크게 틀거나 잠금을 해제할 때 함께 진행한다.
+- 2026-12-20: "공유 지식만 쌓고 최적화는 문제별로 한다. 하루에 100개씩 10일 돌려보고 그다음에 수치 높은 거 세세하게." → **`santa-2026` 3계층 문제별 공략 + 공용 지식 파이프라인(`scripts/puzzle_pipeline.py`)으로 업그레이드**:
+  (1) **10일 1,000문제 회전(`automation/rotation_state.json`)**: 하루 2회 × 50문제 = **하루 100문제**씩 전수 스캔(10일 1회전 완주), Round 2(11일차~)부터는 잔차·레지벽 상위 200문제에 자동 집중.
+  (2) **Layer 1 (0토큰 코드, `puzzle_microscope.py`)**: 50문제 전체 수학 프로파일(소인수·GCD·차분·비율·레지48 병목·허브) + 공용 툴박스(`automation/toolbox.json`) 일괄 스윕.
+  (3) **Layer 2 (`gemini-helium-high`, 5문제 × 2배치 = 10문제/실행)**: 프로파일 기반 문제별 맞춤 적용·수확 (문제 전용 스크립트는 `outputs/puzzles/<id>/` 에 격리).
+  (4) **Layer 3 (`Carbon High → Neon High → Carbon High`, 최상위 대어 2문제/실행)**: 단일 문제 정밀 해부 → 맞춤 구현·검증 → **문제 전용 이득(`PUZZLE_ONLY_WIN`)은 점수만 수확하고, ≥2문제 일반화 확인된 원리만 `research/SHARED_KNOWLEDGE.md` + `automation/toolbox.json` 으로 승격(`PROMOTE_SHARED`)**해 다음 100문제 배치의 0토큰 무기로 복리 축적.

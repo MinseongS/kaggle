@@ -1,0 +1,82 @@
+{
+  "type": "object",
+  "properties": {
+    "diagnosis": {
+      "type": "string",
+      "description": "Root-cause mathematical diagnosis of why the selected big-fish puzzle(s) waste instructions."
+    },
+    "puzzle_plans": {
+      "type": "array",
+      "description": "Concrete per-puzzle tailored optimization plans for Neon Specialist to execute.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "spec_id": {
+            "type": "string"
+          },
+          "puzzle_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "family_id": {
+            "type": "string",
+            "description": "Algorithmic family ID; MUST NOT match any LOCKED family in track_ledger.json."
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["puzzle_only", "generalizable"],
+            "description": "Whether this plan targets only these specific puzzles or also tests generalization to matching puzzles."
+          },
+          "title": {
+            "type": "string"
+          },
+          "math_structure_found": {
+            "type": "string",
+            "description": "Exact algebraic/register/DAG waste pattern observed in the puzzle numbers and current program."
+          },
+          "pre_mortem": {
+            "type": "string",
+            "description": "Why this avoids locked/rejected families."
+          },
+          "implementation_spec": {
+            "type": "string",
+            "description": "Detailed step-by-step code & search specification for Neon Specialist."
+          },
+          "validation_puzzle_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Additional matching puzzle IDs to verify generalizability (empty array if puzzle_only)."
+          },
+          "smoke_cmd": {
+            "type": "string"
+          },
+          "run_cmd": {
+            "type": "string"
+          },
+          "success_criterion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec_id",
+          "puzzle_ids",
+          "family_id",
+          "scope",
+          "title",
+          "math_structure_found",
+          "pre_mortem",
+          "implementation_spec",
+          "validation_puzzle_ids",
+          "smoke_cmd",
+          "run_cmd",
+          "success_criterion"
+        ]
+      }
+    }
+  },
+  "required": ["diagnosis", "puzzle_plans"]
+}
