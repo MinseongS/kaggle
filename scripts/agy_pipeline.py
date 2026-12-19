@@ -236,6 +236,12 @@ def run_agy_headless(
     if proc.stderr.strip():
         stderr_tail = proc.stderr.strip()[-1500:]
         print(f"[{stage_name} stderr] {stderr_tail}", file=sys.stderr, flush=True)
+    if save_path is not None and proc.stdout.strip():
+        try:
+            save_json(save_path, parse_envelope(proc.stdout))
+        except Exception:
+            save_path.parent.mkdir(parents=True, exist_ok=True)
+            save_path.with_suffix(".raw.txt").write_text(proc.stdout + "\n---STDERR---\n" + proc.stderr)
     if proc.returncode != 0:
         raise RuntimeError(
             f"{stage_name} failed (exit={proc.returncode}): {proc.stdout[-1000:]} {proc.stderr[-1000:]}"
@@ -326,6 +332,7 @@ Working directory: `{cdir}`. Current time (KST): {now_kst().strftime('%Y-%m-%d %
 
 ## STRICT ROLE RULES
 1. **DO NOT edit, create, or delete any file under `src/`, `cpp/`, `bin/`, or `data/`.** (You may inspect files read-only and run quick read-only checks if needed.)
+1b. **STRICT TOOL/TIME BUDGET (CRITICAL):** You have a hard `{cfg['timeouts_sec']['architect']}s` timeout. Do **AT MOST 6 fast read-only tool calls** (<= 3 minutes total) to inspect files or check summary counts, then **IMMEDIATELY output the final JSON**. NEVER write or debug solver prototypes in `python3 -c` during Stage 1 — leave all prototyping and benchmarking to Stage 2 Neon Builder!
 2. **NO minor parameter tuning.** Every spec must test a structurally distinct algorithm, representation, move operator, model architecture, or feature family.
 3. **Autonomous Pivot Authority:** You do NOT need to wait for human approval to kill stalled tracks or open new paradigms. Check `locked_families` below — NEVER emit a spec whose `family_id` is already `LOCKED`.
 4. **Pending Refines:** If `pending_refines` is non-empty, you may schedule at most ONE spec addressing a pending refine (marked clearly with the same `hypothesis_id`), and use any remaining spec slot (up to `max_specs={max_specs}`) for an orthogonal new paradigm.
@@ -384,7 +391,8 @@ Working directory: `{cdir}`. Run timestamp: `{run_ts}`.
 5. Only if smoke passes, run `ab_bench_cmd` (wrapped in `bench_lock.py` when CPU-heavy) and record exact control vs candidate numbers.
 6. Whenever you generate any candidate program/submission CSV that might beat the floor/baseline, immediately verify and harvest any per-puzzle improvements into `outputs/own/` using the competition's harvester tool (if specified in Builder Notes).
 7. Do NOT edit `HYPOTHESES.md`, `EXPERIMENTS.md`, `DIRECTIVES.md`, or `automation/track_ledger.json` — Stage 3 Judge owns all record updates.
-8. Return output strictly matching the JSON schema.
+8. **TIME BUDGET:** You have a hard `{cfg['timeouts_sec']['builder']}s` limit. Keep compilation + smoke + A/B bench well within budget (target <= 15 min total) and always leave >= 2 min to return the final JSON.
+9. Return output strictly matching the JSON schema.
 
 ## BUILDER NOTES FOR `{slug}`
 {cfg.get('builder_notes', '')}
@@ -440,7 +448,8 @@ Working directory: `{cdir}`. Run timestamp: `{run_ts}` (KST {now.strftime('%Y-%m
    {retro_task}
    {weekly_task}
 5. **Do NOT modify `src/`, `cpp/`, `bin/`, or `dashboard/`.**
-6. Return `summary_ko_5lines` in Korean (<= 5 lines): score/rank/cuts/gaps, own gain, spec verdicts, submit/farm status, next direction.
+6. **TIME BUDGET:** Hard `{cfg['timeouts_sec']['judge']}s` limit. Update docs directly in <= 4 tool calls and return the final JSON promptly.
+7. Return `summary_ko_5lines` in Korean (<= 5 lines): score/rank/cuts/gaps, own gain, spec verdicts, submit/farm status, next direction.
 
 ## STAGE 0 STATE BRIEF
 {state_brief or '(none)'}

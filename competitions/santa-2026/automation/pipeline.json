@@ -7,7 +7,7 @@
     "judge": "gemini-4-carbon-high"
   },
   "timeouts_sec": {
-    "architect": 900,
+    "architect": 1200,
     "builder": 1800,
     "judge": 900
   },
