@@ -2,8 +2,8 @@
 // Builds independent-basin programs purely from (starts, targets, value_limit) — NEVER reads external solutions.
 // Enforces n_live <= 48 invariant inside every beam state (zero post-hoc register scheduling, schedFail == 0).
 //
-// CLI: bin/hcub_construct <secs_budget> <seed> [beam_width=12] [branch_k=6] [jitter=0.35] [--multi-out K]
-// Input (stdin):  pid limit ns s1..sns nt t1..tnt
+// CLI: bin/hcub_construct <secs_budget> <seed> [beam_width=12] [branch_k=6] [jitter=0.35] [--multi-out K] [--resume-prefix cut_frac]
+// Input (stdin):  pid limit ns s1..sns nt t1..tnt [plen op a b d ... when --resume-prefix is set]
 // Output (stdout): pid len op i j d ...  (1 best line per puzzle, or up to K lines with --multi-out K)
 // Env: VW_CPU=1 uses CLOCK_PROCESS_CPUTIME_ID for time budgeting.
 
@@ -2239,8 +2239,8 @@ static double quickRemEst(const BeamState &S) {
     return sum;
 }
 
-// Run one full Hcub beam construction attempt
-static std::vector<Instr> runBeamAttempt(u64 seed, int beam_width, int branch_k, double jitter, double deadline, int len_cutoff) {
+// Run one full Hcub beam construction attempt (optionally resuming from a verified prefix program)
+static std::vector<Instr> runBeamAttempt(u64 seed, int beam_width, int branch_k, double jitter, double deadline, int len_cutoff, const std::vector<Instr> *prefix_prog = nullptr) {
     std::mt19937_64 rng(seed == 0 ? 1ULL : splitmix64(seed));
     double eff_jitter = (seed == 0) ? 0.0 : jitter;
 
@@ -2254,9 +2254,23 @@ static std::vector<Instr> runBeamAttempt(u64 seed, int beam_width, int branch_k,
         init.n_live++;
     }
     init.U_mask = (NT == 64) ? ~0ULL : ((1ULL << NT) - 1ULL);
+    for (size_t i = 0; i < STARTS.size(); i++) {
+        for (int ti = 0; ti < NT; ti++) {
+            if (TARGETS[ti] == STARTS[i]) init.U_mask &= ~(1ULL << ti);
+        }
+    }
     init.stall = 0;
     init.best_rem_sum = 1e18;
     init.rank_score = 0.0;
+    if (prefix_prog && !prefix_prog->empty()) {
+        for (const auto &ins : *prefix_prog) {
+            if (ins.i >= NR || ins.j >= NR || ins.d >= NR) break;
+            if (init.R[ins.i] == 0 || init.R[ins.j] == 0) break;
+            u64 out = 0;
+            if (!applyOp(ins.op, init.R[ins.i], init.R[ins.j], out) || out == 0 || out > LIMIT) break;
+            emitInstr(init, ins.op, ins.i, ins.j, ins.d, out);
+        }
+    }
     completeImmediate(init);
 
     std::vector<Instr> best_prog;
@@ -2474,12 +2488,15 @@ int main(int argc, char **argv) {
     int branch_k = 6;
     double jitter = 0.35;
     int multi_out = 0;
+    double resume_prefix = 0.0;
 
     std::vector<std::string> pos;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
         if (arg == "--multi-out" && i + 1 < argc) {
             multi_out = std::atoi(argv[++i]);
+        } else if (arg == "--resume-prefix" && i + 1 < argc) {
+            resume_prefix = std::atof(argv[++i]);
         } else {
             pos.push_back(arg);
         }
@@ -2490,19 +2507,53 @@ int main(int argc, char **argv) {
     if (pos.size() >= 4) branch_k = std::max(1, std::atoi(pos[3].c_str()));
     if (pos.size() >= 5) jitter = std::atof(pos[4].c_str());
 
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        if (line.empty()) continue;
-        std::istringstream ss(line);
-        std::string pid;
-        ss >> pid >> LIMIT;
-        int ns = 0;
-        ss >> ns;
-        STARTS.resize(ns);
-        for (int i = 0; i < ns; i++) ss >> STARTS[i];
-        ss >> NT;
-        TARGETS.resize(NT);
-        for (int i = 0; i < NT; i++) ss >> TARGETS[i];
+    auto readNextPuzzle = [&](std::string &pid, std::vector<Instr> &prefix_prog) -> bool {
+        prefix_prog.clear();
+        if (resume_prefix > 0.0) {
+            int ns = 0;
+            if (!(std::cin >> pid >> LIMIT >> ns)) return false;
+            STARTS.resize(ns);
+            for (int i = 0; i < ns; i++) std::cin >> STARTS[i];
+            std::cin >> NT;
+            TARGETS.resize(NT);
+            for (int i = 0; i < NT; i++) std::cin >> TARGETS[i];
+            int plen = 0;
+            if (!(std::cin >> plen)) return false;
+            std::vector<Instr> full_prog;
+            full_prog.reserve(plen);
+            for (int i = 0; i < plen; i++) {
+                std::string op_s;
+                int a = 0, b = 0, d = 0;
+                std::cin >> op_s >> a >> b >> d;
+                char op = op_s.empty() ? '+' : op_s[0];
+                full_prog.push_back({op, (uint8_t)a, (uint8_t)b, (uint8_t)d});
+            }
+            if (plen > 0) {
+                double frac = std::max(0.05, std::min(0.95, resume_prefix));
+                int K = std::max(1, std::min(plen, (int)(plen * frac)));
+                prefix_prog.assign(full_prog.begin(), full_prog.begin() + K);
+            }
+            return true;
+        }
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            if (line.empty()) continue;
+            std::istringstream ss(line);
+            int ns = 0;
+            if (!(ss >> pid >> LIMIT >> ns)) continue;
+            STARTS.resize(ns);
+            for (int i = 0; i < ns; i++) ss >> STARTS[i];
+            ss >> NT;
+            TARGETS.resize(NT);
+            for (int i = 0; i < NT; i++) ss >> TARGETS[i];
+            return true;
+        }
+        return false;
+    };
+
+    std::string pid;
+    std::vector<Instr> prefix_prog;
+    while (readNextPuzzle(pid, prefix_prog)) {
 
         double t_start = nowSec();
         double t_end = t_start + secs_budget;
@@ -2539,7 +2590,8 @@ int main(int argc, char **argv) {
             if (multi_out == 0 && !pool.empty()) {
                 cutoff = (int)pool[0].prog.size() + 8;
             }
-            auto prog = runBeamAttempt(sd, beam_width, branch_k, cur_jitter, attempt_deadline, cutoff);
+            const std::vector<Instr> *pref_ptr = prefix_prog.empty() ? nullptr : &prefix_prog;
+            auto prog = runBeamAttempt(sd, beam_width, branch_k, cur_jitter, attempt_deadline, cutoff, pref_ptr);
             if (!prog.empty() && verifyProg(prog)) {
                 auto vs = valueSet(prog);
                 pool.push_back({std::move(prog), std::move(vs)});
@@ -2566,6 +2618,18 @@ int main(int argc, char **argv) {
                 st.n_live++;
             }
             st.U_mask = (NT == 64) ? ~0ULL : ((1ULL << NT) - 1ULL);
+            for (size_t i = 0; i < STARTS.size(); i++) {
+                for (int ti = 0; ti < NT; ti++) {
+                    if (TARGETS[ti] == STARTS[i]) st.U_mask &= ~(1ULL << ti);
+                }
+            }
+            for (const auto &ins : prefix_prog) {
+                if (ins.i >= NR || ins.j >= NR || ins.d >= NR) break;
+                if (st.R[ins.i] == 0 || st.R[ins.j] == 0) break;
+                u64 out = 0;
+                if (!applyOp(ins.op, st.R[ins.i], st.R[ins.j], out) || out == 0 || out > LIMIT) break;
+                emitInstr(st, ins.op, ins.i, ins.j, ins.d, out);
+            }
             completeImmediate(st);
             CloserCtx closer;
             closer.closeAllTargets(st);

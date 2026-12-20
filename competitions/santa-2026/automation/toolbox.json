@@ -7,7 +7,7 @@
       "applies_tag": "fresh",
       "multi_lineage": true,
       "secs": 10,
-      "runs": 0,
+      "runs": 2,
       "wins": 0,
       "added_at": "2026-12-20 20:28",
       "note": "Fast 0-token deep 40% multiplicative-hub ruin + multi-basin crossover + slack-annealed Horn knockout on fresh puzzles."
