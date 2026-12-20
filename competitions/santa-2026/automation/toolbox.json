@@ -6,7 +6,7 @@
       "cmd_template": "bin/vwalk-v3 {secs} {seed} 0.6 4 0 0 0 0 0 50 12 0 0 1073741824 0 1 1 20000",
       "applies_tag": "fresh",
       "secs": 10,
-      "runs": 0,
+      "runs": 2,
       "wins": 0,
       "added_at": "2026-12-20 00:10",
       "note": "Fast 0-token sweep on fresh puzzles only; newly promoted shared tools from Layer 3 get appended here automatically."

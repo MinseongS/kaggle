@@ -54,6 +54,20 @@
       "wins": 0,
       "reason": "H5 M0 run 1 (h5m0): constructor v0 seeds stalled at 1.15-2.3x floor under vwalk v3 (reg wall on 4/10 + set stall on 6/10). Next attempt must use live<=48 register-aware cumulative-gain constructor (e.g. Hcub) before spending run 2.",
       "updated_at": "2026-12-19 09:19"
+    },
+    "bilinear-quotient-cluster-lns": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "10개 대상+검증 퍼즐(120s×2시드) 검증 통과율 100%(invalid=0) 및 기존 순서 유도 ALAP/ASAP 스케줄러로 best 계보 sched_fail=0·alt 계보 엄격 단축(-1~-2)을 확인했으나, 바닥(floor_apache.csv) 대비 순감소 0(Σ2430→2430)으로 성공 기준 미달. 프론티어 58~60비트 priv=5..7 콘(대수 깊이 3~4) 대비 아핀 역상+W 쌍선형 합성 비용(6~7줄)이 동급이라 단일 패스 축소에 한계가 있음.",
+      "updated_at": "20261220-0900"
+    },
+    "joint-near-factor-modulus-injection": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "10개 퍼즐(120s×2시드) invalid=0이나 바닥 대비 순감소 0(Σ2430→2430)으로 성공 기준 미달. 순수 q'D±r'(∈W) 엔트로피 벽(2^31.2 vs 2^60)을 P2 잔차·시프트 모듈러스로 돌파해 tight_steps_ge46 반감(163→71, 118→62) 및 엄격 DAG 크기 감소 4건(0183·0218·0067)을 실제 발견했으나 백지 32-try 리스트 스케줄러 sched_fail로 전부 탈락함(차회 시도 시 기존 순서 보존 로컬 삽입/백트래킹 스케줄러 결합 필수).",
+      "updated_at": "20261220-0900"
     }
   },
   "refines": {},
@@ -67,6 +81,20 @@
       "verdict": "KILL",
       "own_gain_delta": 0,
       "override_note": "Historical seed prior to AGY pipeline migration"
+    },
+    {
+      "at": "20261220-0900",
+      "spec_id": "p0183_0258_qclns",
+      "family_id": "bilinear-quotient-cluster-lns",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
+    },
+    {
+      "at": "20261220-0900",
+      "spec_id": "p0183_0258_shmod",
+      "family_id": "joint-near-factor-modulus-injection",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
     }
   ]
 }
