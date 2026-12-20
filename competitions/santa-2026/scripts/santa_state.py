@@ -174,6 +174,12 @@ def main() -> int:
         f"- LB ({daily.get('lb_utc', '?')}): me `{daily.get('me', '?')}` rank `{daily.get('rank', '?')}/{daily.get('teams', '?')}`",
         f"- Cuts: #1 `{daily.get('first', '?')}` ({gaps.get('first', '?')}) | gold `{daily.get('gold', '?')}` ({gaps.get('gold', '?')}) | silver `{daily.get('silver', '?')}` ({gaps.get('silver', '?')}) | bronze `{daily.get('bronze', '?')}` ({gaps.get('bronze', '?')})",
         f"- Track C Farm: running=`{farm.get('running')}` pid=`{farm.get('pid')}` wins=`{farm.get('farm_best_puzzles', 0)}` own_gain=`{farm.get('own_gain_vs_floor', 0)}`",
+        "- Track C Solvers: " + (
+            "; ".join(
+                f"`{k}`(runs={v.get('runs',0)}, cpu_h={v.get('cpu_sec',0)/3600:.1f}h, gain={v.get('gain',0)})"
+                for k, v in (farm.get("solvers") or {}).items()
+            ) or "none"
+        ),
         f"- Locked families ({len(locked)}): `{', '.join(locked)}`",
         "",
         "### Puzzle Segments (`outputs/gap.csv`)",

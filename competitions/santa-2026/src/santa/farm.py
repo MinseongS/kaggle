@@ -111,30 +111,54 @@ def load_gap_rows() -> list[dict]:
     if not gp.exists():
         return []
     rows = []
+    puz_dir = ROOT / "outputs" / "puzzles"
     for r in csv.DictReader(gp.open()):
+        pid = r["id"]
+        regpeak = int(r["regpeak"])
+        L = int(r["L"])
+        fresh = int(r["fresh"])
+        basins = int(r["basins"])
+        resid = float(r.get("resid", 0.0))
+        tags = set()
+        if fresh:
+            tags.add("fresh")
+        if regpeak >= 47:
+            tags.add("regwall")
+        elif regpeak <= 42 and resid >= 5.0:
+            tags.add("nonwall")
+        if L >= 94 and basins == 1:
+            tags.add("maze")
+        if basins >= 2:
+            tags.add("multi_lineage")
+        prof_path = puz_dir / pid / "profile.json"
+        if prof_path.exists():
+            try:
+                prof = json.loads(prof_path.read_text())
+                tags.update(prof.get("tags", []))
+            except Exception:
+                pass
         rows.append({
-            "id": r["id"],
-            "L": int(r["L"]),
-            "regpeak": int(r["regpeak"]),
-            "fresh": int(r["fresh"]),
-            "basins": int(r["basins"]),
+            "id": pid,
+            "L": L,
+            "resid": resid,
+            "regpeak": regpeak,
+            "fresh": fresh,
+            "basins": basins,
             "prio": float(r["prio"]),
+            "tags": tags,
         })
     return rows
 
 
 def filter_segment(rows: list[dict], segment: str) -> list[dict]:
-    if segment == "regwall":
-        sel = [r for r in rows if r["regpeak"] >= 47]
-    elif segment == "maze":
-        sel = [r for r in rows if r["L"] >= 94 and r["basins"] == 1]
-    elif segment == "fresh":
-        sel = [r for r in rows if r["fresh"] == 1]
+    if not segment or segment in ("all", "fresh_and_top_prio"):
+        sel = [r for r in rows if r["resid"] > 2.0 or r["fresh"] == 1]
     else:
-        sel = list(rows)
+        wanted = {s.strip() for s in segment.split(",") if s.strip()}
+        sel = [r for r in rows if (r["tags"] & wanted) and (r["resid"] > 1.0 or r["fresh"] == 1)]
     if not sel:
         sel = list(rows)
-    # Always prioritize fresh first, then prio desc
+    # Prioritize fresh first, then high residual / prio
     sel.sort(key=lambda r: (-r["fresh"], -r["prio"]))
     return sel
 
@@ -169,6 +193,14 @@ def run_one_task(solver: dict, pid: str, puzzle: dict, prog: list, seed: int) ->
     cmd_tpl = solver["cmd_template"]
     cmd = cmd_tpl.format(secs=f"{secs:g}", seed=seed)
     inp = to_line(pid, puzzle) + "\n" + f"{len(prog)} " + " ".join(f"{o} {x} {y} {z}" for o, x, y, z in prog) + "\n"
+    if solver.get("multi_lineage"):
+        pdir = ROOT / "outputs" / "puzzles" / pid
+        if pdir.exists():
+            for ap in sorted(pdir.glob("alt*.in"))[:3]:
+                try:
+                    inp += ap.read_text()
+                except Exception:
+                    pass
     env = dict(os.environ, VW_CPU="1")
     t0 = time.time()
     proc = subprocess.run(
@@ -178,7 +210,7 @@ def run_one_task(solver: dict, pid: str, puzzle: dict, prog: list, seed: int) ->
         capture_output=True,
         text=True,
         env=env,
-        timeout=int(secs) + 180,
+        timeout=int(secs) * 2 + 180,
     )
     elapsed = time.time() - t0
     if proc.returncode != 0:
@@ -186,12 +218,19 @@ def run_one_task(solver: dict, pid: str, puzzle: dict, prog: list, seed: int) ->
     outs = [parse(l) for l in proc.stdout.splitlines() if l.strip()]
     if not outs:
         return pid, 0, None, elapsed
-    new_prog = outs[0][1]
-    ok, _ = check(puzzle, new_prog)
-    if not ok:
-        return pid, -1, None, elapsed
-    gain = max(0, len(prog) - len(new_prog))
-    return pid, gain, (new_prog if gain > 0 else None), elapsed
+    best_cand = None
+    any_invalid = False
+    for _, cand in outs:
+        ok, _ = check(puzzle, cand)
+        if not ok:
+            any_invalid = True
+            continue
+        if best_cand is None or len(cand) < len(best_cand):
+            best_cand = cand
+    if best_cand is None:
+        return pid, (-1 if any_invalid else 0), None, elapsed
+    gain = max(0, len(prog) - len(best_cand))
+    return pid, gain, (best_cand if gain > 0 else None), elapsed
 
 
 def cmd_run_loop(args: argparse.Namespace) -> int:
@@ -236,16 +275,23 @@ def cmd_run_loop(args: argparse.Namespace) -> int:
                 best[pid] = pr
 
         stats = read_json(STATS_FILE, {})
-        state = read_json(STATE_FILE, {"scanned": {}})
+        state = read_json(STATE_FILE, {"scanned": {}, "counts": {}})
         scanned = state.setdefault("scanned", {})
+        counts = state.setdefault("counts", {})
 
         solver = select_solver(solvers, stats)
         gap_rows = filter_segment(load_gap_rows(), solver.get("segment", "fresh_and_top_prio"))
-        # Prefer puzzles not yet scanned at their current best length by this solver
         sname = solver["name"]
-        unscanned = [r for r in gap_rows if scanned.get(f"{sname}:{r['id']}") != len(best.get(r["id"], []))]
-        pool = unscanned if unscanned else gap_rows
-        batch_rows = pool[: args.batch]
+
+        def _passes_at_cur_len(pid: str) -> int:
+            cur_l = len(best.get(pid, []))
+            if scanned.get(f"{sname}:{pid}") != cur_l:
+                return 0
+            return max(1, int(counts.get(f"{sname}:{pid}:{cur_l}", 1)))
+
+        # Sort by (passes at current length asc, fresh desc, prio desc) so Pass 2+ rotates cleanly across the whole segment!
+        ranked_pool = sorted(gap_rows, key=lambda r: (_passes_at_cur_len(r["id"]), -r["fresh"], -r["prio"]))
+        batch_rows = ranked_pool[: args.batch]
         if not batch_rows:
             time.sleep(30)
             continue
@@ -280,7 +326,10 @@ def cmd_run_loop(args: argparse.Namespace) -> int:
                     log(f"task error: {exc}")
                     continue
                 batch_cpu += elapsed
-                scanned[f"{sname}:{pid}"] = len(best[pid]) - max(0, gain)
+                new_l = len(best[pid]) - max(0, gain)
+                scanned[f"{sname}:{pid}"] = new_l
+                ckey = f"{sname}:{pid}:{new_l}"
+                counts[ckey] = (1 if gain > 0 else int(counts.get(ckey, 0)) + 1)
                 if gain == -1:
                     batch_invalid += 1
                     log(f"INVALID output {pid} from {sname}")

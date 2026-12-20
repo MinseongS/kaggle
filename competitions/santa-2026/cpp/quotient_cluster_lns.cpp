@@ -910,11 +910,11 @@ static void synthesizeTargetCones(
         }
     }
 
-    // (c) Difference preimages from other targets T' in Req(M_S)
+    // (c) Difference & Ratio/Multiple preimages from other targets T' in Req(M_S)
     for (int j = 0; j < (int)req_vals.size(); ++j) {
         if (j == my_req_idx) continue;
         u64 tp = req_vals[j];
-        if (tp == T) continue;
+        if (tp == T || tp == 0) continue;
         if (tp < T) {
             u64 y = T - tp;
             if (y < T) {
@@ -923,6 +923,35 @@ static void synthesizeTargetCones(
                 g.outer[0] = {T, tp, y, '+'};
                 pre_all.push_back(g);
             }
+            // T = q * tp +- y  (multi-target ratio chaining)
+            u64 q0 = T / tp;
+            for (u64 qq = std::max<u64>(2ULL, q0); qq <= q0 + 1; ++qq) {
+                u128 prod128 = (u128)qq * (u128)tp;
+                if (prod128 > (u128)LIMIT) continue;
+                int wid_q = WS.W_map.get(qq);
+                if (wid_q < 0) continue;
+                int cq = WS.W[wid_q].cost;
+                int pre_wid = (cq == 1) ? wid_q : -1;
+                u64 prod = (u64)prod128;
+                if (prod == T) {
+                    if (1 + cq <= target_cap) {
+                        PreGoal g{};
+                        g.y = qq; g.dep_tid = j; g.pre_p1_wid = -1; g.base_cost = 1; g.nouter = 1;
+                        g.outer[0] = {T, tp, qq, '*'};
+                        pre_all.push_back(g);
+                    }
+                } else if (2 + cq <= target_cap) {
+                    bool plt = (prod < T);
+                    u64 rem = plt ? (T - prod) : (prod - T);
+                    if (rem > 0 && rem < T) {
+                        PreGoal g{};
+                        g.y = rem; g.dep_tid = j; g.pre_p1_wid = pre_wid; g.base_cost = 2 + cq; g.nouter = 2;
+                        g.outer[0] = {prod, tp, qq, '*'};
+                        g.outer[1] = plt ? ConeOp{T, prod, rem, '+'} : ConeOp{T, prod, rem, '-'};
+                        pre_all.push_back(g);
+                    }
+                }
+            }
         } else {
             u64 y = tp - T;
             if (y < T) {
@@ -930,6 +959,35 @@ static void synthesizeTargetCones(
                 g.y = y; g.dep_tid = j; g.pre_p1_wid = -1; g.base_cost = 1; g.nouter = 1;
                 g.outer[0] = {T, tp, y, '-'};
                 pre_all.push_back(g);
+            }
+            // T = (tp +- y) / q  (reverse division from larger target tp)
+            u64 q0 = tp / T;
+            for (u64 qq = std::max<u64>(2ULL, q0); qq <= q0 + 1; ++qq) {
+                u128 prod128 = (u128)qq * (u128)T;
+                if (prod128 > (u128)LIMIT) continue;
+                int wid_q = WS.W_map.get(qq);
+                if (wid_q < 0) continue;
+                int cq = WS.W[wid_q].cost;
+                int pre_wid = (cq == 1) ? wid_q : -1;
+                u64 mid = (u64)prod128;
+                if (mid == tp) {
+                    if (1 + cq <= target_cap) {
+                        PreGoal g{};
+                        g.y = qq; g.dep_tid = j; g.pre_p1_wid = -1; g.base_cost = 1; g.nouter = 1;
+                        g.outer[0] = {T, tp, qq, '/'};
+                        pre_all.push_back(g);
+                    }
+                } else if (2 + cq <= target_cap) {
+                    bool mlt = (mid < tp);
+                    u64 rem = mlt ? (tp - mid) : (mid - tp);
+                    if (rem > 0 && rem < T) {
+                        PreGoal g{};
+                        g.y = rem; g.dep_tid = j; g.pre_p1_wid = pre_wid; g.base_cost = 2 + cq; g.nouter = 2;
+                        g.outer[0] = mlt ? ConeOp{mid, tp, rem, '-'} : ConeOp{mid, tp, rem, '+'};
+                        g.outer[1] = {T, mid, qq, '/'};
+                        pre_all.push_back(g);
+                    }
+                }
             }
         }
     }
@@ -1881,8 +1939,8 @@ static bool tryApplyCluster(
                 if (!allow_neutral) return false;
                 if (!dagChanged(cur_S, S_cand)) return false;
             }
-            int sched_tries = (new_cost < cur_cost) ? 24 : 16;
-            int good_evals = (new_cost < cur_cost) ? 4 : 3;
+            int sched_tries = (new_cost < cur_cost) ? 192 : 16;
+            int good_evals = (new_cost < cur_cost) ? 8 : 3;
             SchedResult sr = schedule_cluster_live48(S_cand, cur_prog, sched_tries, good_evals);
             if (!sr.ok) {
                 st.sched_fail++;
@@ -2107,8 +2165,57 @@ static uint64_t sampleClusterMask(const State &S, const DagMeta &M, int max_clus
     double r = u01(rng);
     int n = (int)S.V.size();
 
-    // (a) 45%: th in [2..5] bridge node's tmask[v]
-    if (r < 0.45 && max_cluster_sz >= 2) {
+    // (0) Target-to-Target Mathematical Correlation Clusters (diff, ratio q*T_a +- r, shared GCD)
+    if (max_cluster_sz >= 2 && M.nt >= 2 && r < 0.32) {
+        std::vector<std::vector<int>> cadj(M.nt);
+        std::vector<int> corr_seeds;
+        for (int a = 0; a < M.nt; ++a) {
+            u64 va = S.V[M.target_node[a]].v;
+            if (va < 2) continue;
+            for (int b = a + 1; b < M.nt; ++b) {
+                u64 vb = S.V[M.target_node[b]].v;
+                if (vb < 2) continue;
+                u64 lo = std::min(va, vb), hi = std::max(va, vb);
+                bool linked = false;
+                u64 diff = hi - lo;
+                if (diff <= std::max<u64>(65536ULL, hi >> 14)) linked = true;
+                if (!linked) {
+                    u64 q = (hi + lo / 2) / lo;
+                    if (q >= 2 && q <= 4096) {
+                        u128 qp = (u128)q * (u128)lo;
+                        u64 rem = (qp >= hi) ? (u64)(qp - hi) : (u64)(hi - qp);
+                        if (rem <= std::max<u64>(65536ULL, hi >> 15)) linked = true;
+                    }
+                }
+                if (!linked && std::gcd(lo, hi) > 4096) linked = true;
+                if (linked) {
+                    cadj[a].push_back(b);
+                    cadj[b].push_back(a);
+                }
+            }
+            if (!cadj[a].empty()) corr_seeds.push_back(a);
+        }
+        if (!corr_seeds.empty()) {
+            int root = corr_seeds[rng() % corr_seeds.size()];
+            uint64_t mask = (1ULL << root);
+            std::vector<int> frontier = cadj[root];
+            std::shuffle(frontier.begin(), frontier.end(), rng);
+            int cap_sz = 2 + (int)(rng() % std::max(1, max_cluster_sz - 1));
+            for (size_t fi = 0; fi < frontier.size() && __builtin_popcountll(mask) < cap_sz; ++fi) {
+                int nxt = frontier[fi];
+                if (!(mask & (1ULL << nxt))) {
+                    mask |= (1ULL << nxt);
+                    for (int nb : cadj[nxt]) {
+                        if (!(mask & (1ULL << nb)) && frontier.size() < 64) frontier.push_back(nb);
+                    }
+                }
+            }
+            if (__builtin_popcountll(mask) >= 2) return mask;
+        }
+    }
+
+    // (a) 35%: th in [2..5] bridge node's tmask[v]
+    if (r < 0.62 && max_cluster_sz >= 2) {
         std::vector<uint64_t> bridges;
         std::vector<double> weights;
         std::unordered_set<uint64_t> seen;

@@ -49,16 +49,13 @@ def _primes_upto(n: int) -> list[int]:
 PRIMES_1000 = _primes_upto(1000)
 
 
-def lll_small_relations(targets: list[int], max_dim: int = 8) -> tuple[int, list]:
-    """Fast LLL lattice reduction on up to `max_dim` targets to detect hidden small linear relations Σ c_i T_i = r."""
-    n = min(len(targets), max_dim)
+def _lll_window(ts: list[int]) -> list:
+    """Run LLL reduction on a window of <=8 targets to detect Σ c_i T_i = r."""
+    n = len(ts)
     if n < 3:
-        return 0, []
-    # Pick evenly spaced targets (or largest) to probe
-    ts = targets[-n:]
+        return []
     max_t = max(ts)
     max_bits = math.log2(max(max_t, 2))
-    # Build (n) vectors of dim (n+1): [scale * T_i, 0, ..., W, ..., 0]
     W = max(1, int(max_t ** 0.35))
     B = []
     for i, t in enumerate(ts):
@@ -66,9 +63,6 @@ def lll_small_relations(targets: list[int], max_dim: int = 8) -> tuple[int, list
         v[0] = t
         v[i + 1] = W
         B.append(v)
-
-    def dot(u, v):
-        return sum(a * b for a, b in zip(u, v))
 
     def gram_schmidt(basis):
         m = len(basis)
@@ -113,9 +107,121 @@ def lll_small_relations(targets: list[int], max_dim: int = 8) -> tuple[int, list
             rem = abs(v[0])
             rem_bits = math.log2(rem + 1)
             if rem_bits <= max_bits - 14:
-                hits.append([coeffs, rem, round(max_bits - rem_bits, 1)])
-    hits.sort(key=lambda x: -x[2])
-    return len(hits), hits[:3]
+                terms = [[ts[i], int(coeffs[i])] for i in range(n) if coeffs[i] != 0]
+                hits.append([terms, int(rem), round(max_bits - rem_bits, 1)])
+    return hits
+
+
+def lll_small_relations(targets: list[int], max_dim: int = 8) -> tuple[int, list]:
+    """Multi-window LLL lattice reduction across low/mid/high/strided target subsets."""
+    nt = len(targets)
+    if nt < 3:
+        return 0, []
+    windows = []
+    if nt <= max_dim:
+        windows.append(targets)
+    else:
+        windows.append(targets[:max_dim])
+        mid = max(0, nt // 2 - max_dim // 2)
+        windows.append(targets[mid : mid + max_dim])
+        windows.append(targets[-max_dim:])
+        stride = max(1, nt // max_dim)
+        strided = targets[::stride][:max_dim]
+        if len(strided) >= 3:
+            windows.append(strided)
+
+    seen_sigs: set[tuple] = set()
+    all_hits = []
+    for w in windows:
+        for terms, rem, saved in _lll_window(w):
+            # Canonicalize sign so first non-zero coeff is positive
+            if terms and terms[0][1] < 0:
+                terms = [[t, -c] for t, c in terms]
+            sig = tuple((t, c) for t, c in terms)
+            if sig not in seen_sigs:
+                seen_sigs.add(sig)
+                all_hits.append([terms, rem, saved])
+    all_hits.sort(key=lambda x: -x[2])
+    return len(all_hits), all_hits[:8]
+
+
+def detect_diff_gcd_bases(targets: list[int], starts: list[int]) -> list[list[int]]:
+    """Recover hidden affine bases B where T_i = q_i * B + r (actionable B saves real bits vs target size)."""
+    nt = len(targets)
+    if nt < 3:
+        return []
+    start_set = set(starts)
+    med_t = targets[nt // 2]
+    min_base = max(65536, int(med_t ** 0.40))
+    base_counts: Counter[int] = Counter()
+    base_members: dict[int, set[int]] = {}
+    for i in range(nt):
+        diffs = [targets[j] - targets[i] for j in range(i + 1, nt) if targets[j] > targets[i]]
+        m = len(diffs)
+        for a in range(m):
+            da = diffs[a]
+            for b in range(a + 1, min(m, a + 12)):
+                g = math.gcd(da, diffs[b])
+                if g >= min_base and g not in start_set:
+                    base_counts[g] += 1
+                    s = base_members.setdefault(g, set())
+                    s.add(targets[i])
+                    s.add(targets[i] + da)
+                    s.add(targets[i] + diffs[b])
+    ranked = []
+    for g, _ in base_counts.most_common(12):
+        members = sorted(base_members.get(g, set()))
+        if len(members) >= 3:
+            rems = {t % g for t in members}
+            if len(rems) <= 2:
+                ranked.append([int(g), len(members), int(min(rems))])
+    ranked.sort(key=lambda x: (-x[1], -x[0]))
+    return ranked[:6]
+
+
+def detect_three_target_linear(targets: list[int]) -> list[list]:
+    """Fast probe for actionable 3-target small linear jumps T_k = a*T_j ± b*T_i ± rem with |rem| <= 65536."""
+    nt = len(targets)
+    if nt < 3 or nt > 45:
+        return []
+    hits = []
+    coeffs = ((1, 1), (2, 1), (1, 2), (3, 1), (2, 2), (4, 1), (3, 2))
+    for i in range(nt):
+        ti = targets[i]
+        for j in range(i + 1, nt):
+            tj = targets[j]
+            for a, b in coeffs:
+                for sgn in (1, -1):
+                    val = a * tj + sgn * b * ti
+                    if val <= 0:
+                        continue
+                    lo, hi = 0, nt
+                    while lo < hi:
+                        mid = (lo + hi) >> 1
+                        if targets[mid] < val:
+                            lo = mid + 1
+                        else:
+                            hi = mid
+                    for idx in (lo - 1, lo):
+                        if 0 <= idx < nt and idx != i and idx != j:
+                            tk = targets[idx]
+                            rem = tk - val
+                            arem = abs(rem)
+                            tb = math.log2(max(tk, 2))
+                            rb = math.log2(arem + 1)
+                            if arem <= 65536 and tb >= 22 and rb <= tb - 14:
+                                saved = round(tb - rb, 1)
+                                hits.append([tk, a, tj, sgn * b, ti, int(rem), saved])
+    hits.sort(key=lambda x: -x[6])
+    dedup = []
+    seen_tk: set[int] = set()
+    for h in hits:
+        if h[0] not in seen_tk:
+            seen_tk.add(h[0])
+            dedup.append(h)
+            if len(dedup) >= 8:
+                break
+    return dedup
 
 
 def is_smooth_near(x: int, window: int = 20) -> bool:
@@ -279,29 +385,55 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
     close_diffs = []
     shared_gcds = []
     near_ratios = []
+    linked_targets: set[int] = set()
     for i in range(nt):
         ti = targets[i]
         for j in range(i + 1, nt):
             tj = targets[j]
             diff = tj - ti
-            if diff <= 65536:
+            tb_j = math.log2(max(tj, 2))
+            if diff <= 65536 or (diff > 0 and tb_j >= 24 and math.log2(diff) <= tb_j - 14):
                 close_diffs.append([ti, tj, diff])
+                linked_targets.add(tj)
             g = math.gcd(ti, tj)
             if g > 1000 and g not in starts:
                 shared_gcds.append([ti, tj, g])
+                linked_targets.add(ti)
+                linked_targets.add(tj)
             if ti > 0:
                 q = round(tj / ti)
-                if 2 <= q <= 256:
-                    rem = abs(tj - q * ti)
-                    if rem <= 4096:
-                        near_ratios.append([ti, tj, q, rem])
+                if 2 <= q <= 4096:
+                    rem = tj - q * ti
+                    arem = abs(rem)
+                    if arem <= 4096 or (tb_j >= 24 and math.log2(arem + 1) <= tb_j - 15):
+                        near_ratios.append([ti, tj, int(q), int(rem)])
+                        linked_targets.add(tj)
+    close_diffs.sort(key=lambda x: x[2])
+    shared_gcds.sort(key=lambda x: -x[2])
+    near_ratios.sort(key=lambda x: abs(x[3]))
+
+    diff_gcd_bases = detect_diff_gcd_bases(targets, starts)
+    three_target_lin = detect_three_target_linear(targets)
+    for tk, *_ in three_target_lin:
+        linked_targets.add(tk)
+    if diff_gcd_bases:
+        g0 = diff_gcd_bases[0][0]
+        r_buckets = Counter(t % g0 for t in targets)
+        top_r, top_rc = r_buckets.most_common(1)[0]
+        if top_rc >= 3:
+            for t in targets:
+                if t % g0 == top_r:
+                    linked_targets.add(t)
 
     smooth_hits = sum(1 for t in targets if is_smooth_near(t, window=20)) if nt <= 45 else 0
     smooth_frac = round(smooth_hits / max(1, nt), 3)
 
     # 2b) Five extra zero-token mathematical probes
-    # (1) LLL hidden linear relations Σ c_i T_i ≈ 0 (saves >=14 bits)
+    # (1) Multi-window LLL hidden linear relations Σ c_i T_i ≈ 0 (saves >=14 bits)
     lll_cnt, lll_sample = lll_small_relations(targets, max_dim=8)
+    for terms, _, _ in lll_sample:
+        if terms:
+            linked_targets.add(max(t for t, _ in terms))
 
     # (2) Shared Base-B Horner top-prefix collisions
     med_t = targets[nt // 2] if nt else 1
@@ -316,11 +448,11 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         if hits_q > horner_best:
             horner_best = hits_q
 
-    # (3) Target-to-target chaining jumps (consecutive T_i - T_{i-1} saves >=8 bits)
+    # (3) Target-to-target chaining jumps (consecutive T_i - T_{i-1} saves >=14 bits or <=65536)
     chain_jumps = 0
     for idx in range(1, nt):
         diff = targets[idx] - targets[idx - 1]
-        if diff > 0 and math.log2(diff) <= math.log2(targets[idx]) - 8:
+        if diff > 0 and (diff <= 65536 or math.log2(diff) <= math.log2(targets[idx]) - 14):
             chain_jumps += 1
 
     # (4) Division-assisted scaling headroom (k*T <= value_limit for k>=2)
@@ -343,14 +475,26 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         tags.append("fresh")
     if regpeak >= 47:
         tags.append("regwall")
+    elif regpeak <= 40 and resid >= 5.0:
+        tags.append("nonwall")
     if L >= 94 and basins == 1:
         tags.append("maze")
     if max_ratio >= 0.85:
         tags.append("high_ratio")
     if first_target_step >= 28:
         tags.append("high_toolkit")
-    if len(close_diffs) >= 2 or len(shared_gcds) >= 3 or len(near_ratios) >= 2:
+    if (
+        len(close_diffs) >= 2
+        or len(shared_gcds) >= 3
+        or len(near_ratios) >= 2
+        or len(diff_gcd_bases) >= 1
+        or len(three_target_lin) >= 2
+    ):
         tags.append("shared_cluster")
+    if len(diff_gcd_bases) >= 1:
+        tags.append("hidden_affine_base")
+    if len(three_target_lin) >= 1:
+        tags.append("three_target_lin")
     if smooth_frac >= 0.5:
         tags.append("smooth")
     if resid >= 8.0:
@@ -361,20 +505,38 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         tags.append("lll_hit")
     if horner_best >= max(3, nt // 4):
         tags.append("horner_prefix")
-    if chain_jumps >= 3:
+    if chain_jumps >= 3 or len(near_ratios) >= 3 or len(three_target_lin) >= 2:
         tags.append("target_chain")
     if div_mult_room >= 2:
         tags.append("div_room")
     if regpeak >= 45 and hub_life_max >= int(0.65 * L) and hub_life_avg >= int(0.32 * L):
         tags.append("long_lifespan")
 
+    linked_cnt = len(linked_targets)
+    is_correlated = (
+        linked_cnt >= 3
+        or "shared_cluster" in tags
+        or "lll_hit" in tags
+        or "horner_prefix" in tags
+        or "smooth" in tags
+        or "target_chain" in tags
+    )
+    regime = "correlated_targets" if is_correlated else "independent_hubs"
+    tags.append(regime)
+
     waste_score = round(
         max(0.0, resid) * 2.0
-        + (6.0 if fresh else 0.0)
-        + (5.0 if regpeak >= 47 else 0.0)
-        + (4.0 if (L >= 94 and basins == 1) else 0.0)
-        + (3.0 if first_target_step >= 28 else 0.0)
-        + (2.5 if "shared_cluster" in tags else 0.0),
+        + (8.0 if fresh else 0.0)
+        + (4.0 if "nonwall" in tags else 0.0)
+        + (2.5 if regpeak >= 47 else 0.0)
+        + (2.0 if (L >= 94 and basins == 1) else 0.0)
+        + (2.0 if first_target_step >= 28 else 0.0)
+        + (2.5 if "shared_cluster" in tags else 0.0)
+        + (2.5 if "multi_lineage" in tags else 0.0)
+        + (3.0 if "lll_hit" in tags else 0.0)
+        + (2.0 if "div_room" in tags else 0.0)
+        + (2.0 if "target_chain" in tags else 0.0)
+        + (1.5 if "horner_prefix" in tags else 0.0),
         2,
     )
 
@@ -401,12 +563,17 @@ def analyze_puzzle(pid: str, pz: dict, prog: list, gap_row: dict) -> dict:
         "op_counts": dict(op_counts),
         "top_hubs": top_hubs,
         "smooth_frac": smooth_frac,
+        "regime": regime,
+        "linked_target_cnt": linked_cnt,
         "close_diffs_cnt": len(close_diffs),
-        "close_diffs_sample": close_diffs[:4],
+        "close_diffs_sample": close_diffs[:12],
         "shared_gcds_cnt": len(shared_gcds),
-        "shared_gcds_sample": shared_gcds[:4],
+        "shared_gcds_sample": shared_gcds[:12],
         "near_ratios_cnt": len(near_ratios),
-        "near_ratios_sample": near_ratios[:4],
+        "near_ratios_sample": near_ratios[:12],
+        "diff_gcd_bases": diff_gcd_bases,
+        "three_target_lin_cnt": len(three_target_lin),
+        "three_target_lin_sample": three_target_lin[:8],
         "lll_cnt": lll_cnt,
         "lll_sample": lll_sample,
         "horner_prefix_hits": horner_best,
@@ -456,6 +623,56 @@ def load_or_init_rotation(gap: dict[str, dict], P: dict | None = None, best: dic
     }
 
 
+def _stratify_remaining(rem: list[str], gap: dict[str, dict], batch_size: int) -> list[str]:
+    """Stratify unscanned queue so each batch mixes fresh, non-wall high-resid, multi-basin, and regwall puzzles."""
+    if len(rem) <= batch_size:
+        return list(rem)
+    used: set[str] = set()
+    picked: list[str] = []
+
+    def _take(cands: list[str], limit: int) -> None:
+        taken = 0
+        for pid in cands:
+            if taken >= limit or len(picked) >= batch_size:
+                break
+            if pid not in used:
+                used.add(pid)
+                picked.append(pid)
+                taken += 1
+
+    # 1) All unscanned fresh puzzles first (highest immediate yield)
+    fresh_cands = sorted(
+        [p for p in rem if gap.get(p, {}).get("fresh", 0) == 1],
+        key=lambda p: (gap.get(p, {}).get("regpeak", 99) > 42, -gap.get(p, {}).get("resid", 0.0), p),
+    )
+    _take(fresh_cands, batch_size)
+
+    # 2) Non-wall high-residual puzzles (regpeak <= 40, resid >= 5) — zero sched_fail ground truth for new ideas
+    nonwall_cands = sorted(
+        [p for p in rem if gap.get(p, {}).get("regpeak", 99) <= 40 and gap.get(p, {}).get("resid", 0.0) >= 5.0],
+        key=lambda p: (-gap.get(p, {}).get("resid", 0.0), -gap.get(p, {}).get("basins", 0), p),
+    )
+    _take(nonwall_cands, max(1, int(batch_size * 0.40)))
+
+    # 3) Multi-lineage / medium-pressure high-residual puzzles (basins >= 2 or regpeak 41..46)
+    mid_cands = sorted(
+        [
+            p for p in rem
+            if (gap.get(p, {}).get("basins", 0) >= 2 or 41 <= gap.get(p, {}).get("regpeak", 99) <= 46)
+            and gap.get(p, {}).get("resid", 0.0) >= 5.0
+        ],
+        key=lambda p: (-gap.get(p, {}).get("basins", 0), -gap.get(p, {}).get("resid", 0.0), p),
+    )
+    _take(mid_cands, max(1, int(batch_size * 0.30)))
+
+    # 4) Fill remaining slots from original queue order (includes high-resid regwall/maze)
+    _take(rem, batch_size - len(picked))
+
+    # Re-order queue tail: picked batch first, then untouched remainder preserving order
+    rest = [p for p in rem if p not in used]
+    return picked + rest
+
+
 def select_batch(rot: dict, gap: dict[str, dict], batch_size: int, explicit_ids: list[str] | None, P: dict | None = None, best: dict[str, list] | None = None) -> list[str]:
     if explicit_ids:
         return [pid for pid in explicit_ids if pid in gap]
@@ -478,11 +695,161 @@ def select_batch(rot: dict, gap: dict[str, dict], batch_size: int, explicit_ids:
         rot["queue_order"] = q
         rot["total_puzzles_in_round"] = len(q)
         cur = 0
+    # Ensure unscanned fresh or non-wall high-residual puzzles not yet in queue are appended once
+    seen_q = set(q)
+    extras = [
+        pid for pid, gr in sorted(gap.items(), key=lambda kv: (-kv[1]["fresh"], -kv[1]["resid"]))
+        if pid not in seen_q and (gr["fresh"] == 1 or (gr["regpeak"] <= 40 and gr["resid"] >= 8.0))
+    ]
+    if extras:
+        q = q + extras
+        rot["total_puzzles_in_round"] = len(q)
+    rem = _stratify_remaining(q[cur:], gap, batch_size)
+    q = q[:cur] + rem
+    rot["queue_order"] = q
     batch = q[cur : cur + batch_size]
     rot["cursor"] = cur + len(batch)
     rot["batches_completed"] = int(rot.get("batches_completed", 0)) + 1
     rot["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     return batch
+
+
+def _select_triage_and_deep(ranked: list[dict], triage_k: int, deep_k: int) -> tuple[list[str], list[str]]:
+    """Stratified funnel selection so Layer 3 does not spend both slots on worst-case regpeak=48 walls."""
+    special_tags = {"lll_hit", "div_room", "target_chain", "horner_prefix", "multi_lineage"}
+    triage: list[dict] = []
+    used_t: set[str] = set()
+
+    def _add_t(cands: list[dict], limit: int) -> None:
+        taken = 0
+        for p in cands:
+            if taken >= limit or len(triage) >= triage_k:
+                break
+            if p["id"] not in used_t:
+                used_t.add(p["id"])
+                triage.append(p)
+                taken += 1
+
+    fresh_p = [p for p in ranked if p.get("fresh")]
+    nonwall_p = [p for p in ranked if p.get("regpeak", 99) <= 40]
+    signal_p = [p for p in ranked if (set(p.get("tags", [])) & special_tags) and p.get("regpeak", 99) <= 46]
+    wall_p = [p for p in ranked if p.get("regpeak", 99) >= 47]
+
+    _add_t(fresh_p, min(3, max(1, triage_k // 3)))
+    _add_t(nonwall_p, max(2, int(triage_k * 0.4)))
+    _add_t(signal_p, max(1, int(triage_k * 0.2)))
+    _add_t(wall_p, max(1, int(triage_k * 0.2)))
+    _add_t(ranked, triage_k)
+
+    deep: list[dict] = []
+    used_d: set[str] = set()
+
+    def _add_d(cands: list[dict], limit: int) -> None:
+        taken = 0
+        for p in cands:
+            if taken >= limit or len(deep) >= deep_k:
+                break
+            if p["id"] not in used_d:
+                used_d.add(p["id"])
+                deep.append(p)
+                taken += 1
+
+    # Slot 1: best non-wall (regpeak <= 42) puzzle (tests algorithmic leverage without sched_fail noise)
+    nonwall_42 = [p for p in triage if p.get("regpeak", 99) <= 42] + [p for p in ranked if p.get("regpeak", 99) <= 42]
+    _add_d(nonwall_42, 1)
+    # Slot 2+: best fresh / special-signal or remaining top waste (can include 1 regwall)
+    if len(deep) < deep_k:
+        alt_cands = [p for p in triage if p["id"] not in used_d]
+        _add_d(alt_cands, deep_k)
+    _add_d(ranked, deep_k)
+
+    return [p["id"] for p in triage], [p["id"] for p in deep]
+
+
+def _prog_backbone_set(pz: dict, prog: list) -> set[int]:
+    R = [None] * pz["regs"]
+    vals: set[int] = set()
+    for k, v in enumerate(pz["start"]):
+        R[k] = v
+        vals.add(v)
+    for op, i, j, d in prog:
+        a, b = R[i], R[j]
+        if a is None or b is None:
+            return set()
+        if op == "+":
+            v = a + b
+        elif op == "-":
+            v = a - b
+        elif op == "*":
+            v = a * b
+        else:
+            v = a // b
+        R[d] = v
+        vals.add(v)
+    return vals - set(pz["start"]) - set(pz["targets"])
+
+
+def _format_in_record(pid: str, pz: dict, prog: list) -> str:
+    return to_line(pid, pz) + "\n" + f"{len(prog)} " + " ".join(f"{o} {x} {y} {z}" for o, x, y, z in prog) + "\n"
+
+
+def export_lineages_for_puzzles(target_pids: list[str], P: dict, best: dict[str, list], max_alts: int = 3) -> dict[str, int]:
+    """Pre-export best.in and independent Apache/CC0 alt1..altK.in (Jaccard < 0.55) into outputs/puzzles/<id>/."""
+    pset = set(target_pids)
+    if not pset:
+        return {}
+    pool_csv = ROOT / "data" / "pub" / "santa-2026-frontier-history-pool" / "pool_programs.csv"
+    pool_cands: dict[str, list[list]] = {pid: [] for pid in pset}
+    if pool_csv.exists():
+        with pool_csv.open() as f:
+            for r in csv.DictReader(f):
+                pid = r.get("id", "")
+                if pid not in pset or pid not in P:
+                    continue
+                lic = (r.get("source_license") or "").lower()
+                if "apache" not in lic and "cc0" not in lic:
+                    continue
+                try:
+                    pr = json.loads(r["program"])
+                except Exception:
+                    continue
+                ok, _ = check(P[pid], pr)
+                if ok:
+                    pool_cands[pid].append(pr)
+
+    counts: dict[str, int] = {}
+    for pid in target_pids:
+        if pid not in P or pid not in best:
+            continue
+        pdir = OUT_PUZZLES / pid
+        pdir.mkdir(parents=True, exist_ok=True)
+        bprog = best[pid]
+        (pdir / "best.in").write_text(_format_in_record(pid, P[pid], bprog))
+        chosen_sets = [_prog_backbone_set(P[pid], bprog)]
+        cands = sorted(pool_cands.get(pid, []), key=len)
+        alt_idx = 0
+        # Remove stale alt files before refreshing if we have pool candidates
+        if cands:
+            for old_alt in pdir.glob("alt*.in"):
+                old_alt.unlink(missing_ok=True)
+        for pr in cands:
+            if alt_idx >= max_alts:
+                break
+            if len(pr) > len(bprog) + 18:
+                continue
+            bset = _prog_backbone_set(P[pid], pr)
+            if not bset:
+                continue
+            distinct = all(
+                (len(bset & cs) / max(1, len(bset | cs))) < 0.55
+                for cs in chosen_sets
+            )
+            if distinct:
+                alt_idx += 1
+                chosen_sets.append(bset)
+                (pdir / f"alt{alt_idx}.in").write_text(_format_in_record(pid, P[pid], pr))
+        counts[pid] = 1 + len(list(pdir.glob("alt*.in")))
+    return counts
 
 
 def run_toolbox_sweep(
@@ -507,8 +874,10 @@ def run_toolbox_sweep(
         tags = set(prof["tags"])
         for t_idx, tool in enumerate(tools):
             applies = tool.get("applies_tag", "all")
-            if applies != "all" and applies not in tags:
-                continue
+            if applies != "all":
+                allowed = {a.strip() for a in applies.split(",") if a.strip()}
+                if not (allowed & tags):
+                    continue
             tasks.append((tool, pid, base_seed + t_idx * 1000))
 
     if not tasks:
@@ -519,7 +888,11 @@ def run_toolbox_sweep(
         secs = float(tool.get("secs", 5))
         cmd = tool["cmd_template"].format(secs=f"{secs:g}", seed=sd)
         prog = best[pid]
-        inp = to_line(pid, P[pid]) + "\n" + f"{len(prog)} " + " ".join(f"{o} {x} {y} {z}" for o, x, y, z in prog) + "\n"
+        inp = _format_in_record(pid, P[pid], prog)
+        if tool.get("multi_lineage"):
+            pdir = OUT_PUZZLES / pid
+            for ap in sorted(pdir.glob("alt*.in"))[:3]:
+                inp += ap.read_text()
         env = dict(os.environ, VW_CPU="1")
         proc = subprocess.run(
             ["bash", "-lc", cmd],
@@ -528,18 +901,19 @@ def run_toolbox_sweep(
             capture_output=True,
             text=True,
             env=env,
-            timeout=int(secs) + 90,
+            timeout=int(secs) * 4 + 90,
         )
         if proc.returncode != 0:
             return tool["name"], pid, None
         outs = [parse(l) for l in proc.stdout.splitlines() if l.strip()]
         if not outs:
             return tool["name"], pid, None
-        cand = outs[0][1]
-        ok, _ = check(P[pid], cand)
-        if not ok or len(cand) >= len(prog):
-            return tool["name"], pid, None
-        return tool["name"], pid, cand
+        best_cand = None
+        for _, cand in outs:
+            ok, _ = check(P[pid], cand)
+            if ok and len(cand) < len(prog) and (best_cand is None or len(cand) < len(best_cand)):
+                best_cand = cand
+        return tool["name"], pid, best_cand
 
     wins_map: dict[str, list] = {}
     tool_gains = Counter()
@@ -624,13 +998,28 @@ def main() -> int:
         pst["waste_score"] = prof["waste_score"]
 
     tb_res = {"ran": False, "wins": 0, "gain": 0, "artifact": ""}
+    # Re-sort batch by waste_score desc, then stratify Layer 2 & Layer 3 funnel
+    ranked = sorted(profiles, key=lambda x: (-x["waste_score"], -x["resid"], -x["L"]))
+    if explicit:
+        deep_ids = [p["id"] for p in ranked[: args.deep_k]]
+        triage_ids = [p["id"] for p in ranked[: args.triage_k]]
+    else:
+        triage_ids, deep_ids = _select_triage_and_deep(ranked, args.triage_k, args.deep_k)
+        id_to_prof = {p["id"]: p for p in ranked}
+        triage_profiles = [id_to_prof[pid] for pid in triage_ids]
+        ranked_for_report = triage_profiles + [p for p in ranked if p["id"] not in set(triage_ids)]
+        ranked = ranked_for_report
+
+    # Pre-export best.in + independent alt1..alt3.in for triage/deep puzzles (and multi-lineage batch puzzles)
+    ml_ids = list(dict.fromkeys(triage_ids + deep_ids + [p["id"] for p in profiles if p.get("basins", 0) >= 2]))
+    lineage_counts = export_lineages_for_puzzles(ml_ids, P, best, max_alts=3)
+    for p in profiles:
+        if p["id"] in lineage_counts:
+            p["exported_lineages"] = lineage_counts[p["id"]]
+            (OUT_PUZZLES / p["id"] / "profile.json").write_text(json.dumps(p, ensure_ascii=False, indent=2) + "\n")
+
     if args.run_toolbox:
         tb_res = run_toolbox_sweep(profiles, P, best, floor, args.jobs, run_ts)
-
-    # Re-sort batch by waste_score desc for Layer 2 & Layer 3 funnel
-    ranked = sorted(profiles, key=lambda x: (-x["waste_score"], -x["resid"], -x["L"]))
-    deep_ids = [p["id"] for p in ranked[: args.deep_k]]
-    triage_ids = [p["id"] for p in ranked[: args.triage_k]]
 
     if args.no_advance:
         rot["cursor"] = orig_cursor
@@ -664,15 +1053,16 @@ def main() -> int:
         f"- **Layer 3 Deep Dissection Targets ({len(deep_ids)})**: `{deep_ids}`",
         f"- **Layer 2 Triage Targets ({len(triage_ids)})**: `{triage_ids}`",
         "",
-        "| id | L | resid | regpeak | tight46 | tk_len | hubs | ratio | diffs/gcds/rat | smooth | waste | tags |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| id | regime | L | resid | regpeak | linked | diffs/gcds/rat/base/3lin | lll/horn/chn/div | waste | tags |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for p in ranked[: args.triage_k]:
-        rel = f"{p['close_diffs_cnt']}/{p['shared_gcds_cnt']}/{p['near_ratios_cnt']}"
+        rel = f"{p['close_diffs_cnt']}/{p['shared_gcds_cnt']}/{p['near_ratios_cnt']}/{len(p.get('diff_gcd_bases',[]))}/{p.get('three_target_lin_cnt',0)}"
+        sig = f"{p['lll_cnt']}/{p['horner_prefix_hits']}/{p['chain_jumps']}/{p['div_mult_room']}"
+        reg_short = "CORR" if p.get("regime") == "correlated_targets" else "HUBS"
         lines.append(
-            f"| {p['id']} | {p['L']} | {p['resid']:+.1f} | {p['regpeak']} | {p['tight_steps_ge46']} "
-            f"| {p['toolkit_len']} | {p['shared_backbone_cnt']} | {p['max_target_limit_ratio']:.2f} "
-            f"| {rel} | {p['smooth_frac']:.0%} | {p['waste_score']} | {','.join(p['tags'])} |"
+            f"| {p['id']} | {reg_short} | {p['L']} | {p['resid']:+.1f} | {p['regpeak']} | {p.get('linked_target_cnt',0)}/{p['nt']} "
+            f"| {rel} | {sig} | {p['waste_score']} | {','.join(p['tags'])} |"
         )
     (OUT_PIPELINE / "batch_brief.md").write_text("\n".join(lines) + "\n")
     print(

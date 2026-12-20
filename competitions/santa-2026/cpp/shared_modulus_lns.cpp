@@ -531,12 +531,9 @@ struct ModCand {
     int u_c_node;     // for cost_D == 2: S.V node index in U
 };
 
-static constexpr u64 D_MIN = (1ULL << 30);
-static constexpr u64 D_MAX = (1ULL << 46);
-static constexpr u64 D_MIN_LOWCOST = (1ULL << 26);
-static constexpr u64 D_MAX_LOWCOST = (1ULL << 48);
-
 static void buildCandD(const State &S,
+                       const DAGMeta &M,
+                       const std::vector<int> &H_list,
                        const WDict &W,
                        const std::vector<int> &U_nodes,
                        int max_mod_cands,
@@ -548,10 +545,52 @@ static void buildCandD(const State &S,
     candD.reserve((size_t)max_mod_cands);
     seenD.reset((size_t)max_mod_cands + 4096);
 
-    u64 d_hi = std::min(D_MAX, LIMIT);
-    u64 d_hi_lc = std::min(D_MAX_LOWCOST, LIMIT);
+    // Dynamically adapt modulus scale [d_min, d_hi] to the demolished target magnitudes!
+    std::vector<u64> h_vals;
+    h_vals.reserve(H_list.size());
+    for (int ti : H_list) {
+        int tn = M.target_node[ti];
+        if (tn >= 0) h_vals.push_back(S.V[tn].v);
+    }
+    std::sort(h_vals.begin(), h_vals.end());
+    u64 med_H = h_vals.empty() ? (1ULL << 45) : h_vals[h_vals.size() / 2];
+    u64 max_H = h_vals.empty() ? LIMIT : h_vals.back();
 
-    // 0) cost_D == 0 & cost_D == 1 entries in [2^26, 2^48]
+    u64 d_min = (med_H >= (1ULL << 48)) ? (1ULL << 30) : std::max<u64>(4096ULL, med_H >> 18);
+    u64 d_min_lc = (med_H >= (1ULL << 48)) ? (1ULL << 26) : std::max<u64>(1024ULL, med_H >> 22);
+    u64 d_hi = std::min<u64>(LIMIT, std::max<u64>(d_min * 4, std::min<u64>(1ULL << 46, max_H)));
+    u64 d_hi_lc = std::min<u64>(LIMIT, std::max<u64>(d_min_lc * 4, std::min<u64>(1ULL << 48, max_H)));
+    u64 p1_mid_lo = std::max<u64>(64ULL, d_min >> 14);
+
+    // -1) Multi-target correlation proposals: exact/constructible bases derived from {T_j - T_i} and gcd(T_i, T_j)
+    auto tryInjectFromW = [&](u64 g) {
+        if (g < d_min_lc || g > d_hi_lc || (int)candD.size() >= max_mod_cands) return;
+        int wi = W.map.get(g);
+        if (wi >= 0 && seenD.insert(g)) {
+            candD.push_back({g, W.entries[wi].cost, 0, true, wi, -1});
+        }
+    };
+    for (size_t i = 0; i < h_vals.size(); ++i) {
+        for (size_t j = i + 1; j < h_vals.size(); ++j) {
+            u64 diff = h_vals[j] - h_vals[i];
+            if (diff >= d_min_lc) {
+                for (u64 q = 1; q <= 24; ++q) {
+                    if (diff % q == 0) tryInjectFromW(diff / q);
+                }
+            }
+            u64 g0 = std::gcd(h_vals[i], h_vals[j]);
+            if (g0 >= d_min_lc) tryInjectFromW(g0);
+            if (j + 1 < h_vals.size()) {
+                u64 gd = std::gcd(diff, h_vals[j + 1] - h_vals[i]);
+                if (gd >= d_min_lc) {
+                    tryInjectFromW(gd);
+                    for (u64 q = 2; q <= 8; ++q) if (gd % q == 0) tryInjectFromW(gd / q);
+                }
+            }
+        }
+    }
+
+    // 0) cost_D == 0 & cost_D == 1 entries in [d_min_lc, d_hi_lc]
     std::vector<int> p1_mid_idx;
     std::vector<int> p1_mul_big;
     std::vector<int> p1_other_big;
@@ -562,15 +601,15 @@ static void buildCandD(const State &S,
     for (int i = 0; i < (int)W.entries.size(); ++i) {
         const WEntry &e = W.entries[i];
         u64 v = e.val;
-        if (v >= D_MIN_LOWCOST && v <= d_hi_lc) {
+        if (v >= d_min_lc && v <= d_hi_lc) {
             if ((int)candD.size() < max_mod_cands && seenD.insert(v)) {
                 candD.push_back({v, e.cost, 0, true, i, -1});
             }
         }
         if (e.cost == 1) {
-            if (v >= (1ULL << 14) && v < (1ULL << 30)) {
+            if (v >= p1_mid_lo && v < d_min) {
                 p1_mid_idx.push_back(i);
-            } else if (v >= (D_MIN >> 1) && v <= std::min(LIMIT, d_hi + (1ULL << 30))) {
+            } else if (v >= (d_min >> 1) && v <= std::min(LIMIT, d_hi + (1ULL << 30))) {
                 if (e.op == '*') p1_mul_big.push_back(i);
                 else p1_other_big.push_back(i);
             }
@@ -617,7 +656,7 @@ static void buildCandD(const State &S,
     int cap_A = (int)candD.size() + (int)(rem_budget * 0.94);
 
     auto tryAdd2 = [&](u64 D, char op2, bool mid_first, int mid_widx, int u_c_node) {
-        if (D < D_MIN || D > d_hi) return;
+        if (D < d_min || D > d_hi) return;
         if (W.map.get(D) >= 0) return;
         if (seenD.insert(D)) {
             candD.push_back({D, 2, op2, mid_first, mid_widx, u_c_node});
@@ -632,7 +671,7 @@ static void buildCandD(const State &S,
             if ((int)candD.size() >= cap_B) break;
             u64 c = S.V[uc].v;
             if (base + c >= base && base + c <= d_hi) tryAdd2(base + c, '+', true, wi, uc);
-            if (base > c && (base - c) >= D_MIN) tryAdd2(base - c, '-', true, wi, uc);
+            if (base > c && (base - c) >= d_min) tryAdd2(base - c, '-', true, wi, uc);
         }
     }
 
@@ -644,7 +683,7 @@ static void buildCandD(const State &S,
             if ((int)candD.size() >= cap_A) break;
             u64 c = S.V[uc].v;
             u128 prod = (u128)p1 * (u128)c;
-            if (prod < D_MIN || prod > d_hi) continue;
+            if (prod < d_min || prod > d_hi) continue;
             tryAdd2((u64)prod, '*', true, wi, uc);
         }
     }
@@ -659,7 +698,7 @@ static void buildCandD(const State &S,
             int uc = U_tk_add[k];
             u64 c = S.V[uc].v;
             if (base + c >= base && base + c <= d_hi) tryAdd2(base + c, '+', true, wi, uc);
-            if (base > c && (base - c) >= D_MIN) tryAdd2(base - c, '-', true, wi, uc);
+            if (base > c && (base - c) >= d_min) tryAdd2(base - c, '-', true, wi, uc);
         }
     }
 }
@@ -739,8 +778,9 @@ static bool selectDemolition(const State &S,
     } else {
         D.mode_used = 20;
         std::vector<int> cands;
+        int max_th = (round_idx % 3 == 0) ? 8 : ((round_idx % 2 == 0) ? 5 : 3);
         for (int b : M.bridge_nodes) {
-            if (M.th[b] <= 3 || (round_idx % 4 == 0 && M.th[b] <= 4)) cands.push_back(b);
+            if (M.th[b] <= max_th) cands.push_back(b);
         }
         if (!cands.empty()) {
             int nb = 1 + (int)(rng() % 3);
@@ -1247,48 +1287,68 @@ static SchedResult scheduleClusterModulus(const State &S,
                 const Val &x = S.V[i];
                 int a = x.a, b = x.b;
                 int freed = (remUses[a] == 1) + (b != a && remUses[b] == 1);
+                if (nfree + freed == 0) continue;  // skip guaranteed immediate OOR death
                 int grow = (usersOf[i].empty() ? 0 : 1) - freed;
                 bool is_new = (hint_orig[i] < 0);
 
                 int sc = 0;
-                if (d_is_live && (uses_d[i] || (is_cluster[i] && is_new))) {
+                if (t == 0) {
+                    // Strict guide_prog order preservation (do NOT reorder old grow<0 nodes early)
+                    if (live >= 46 && grow < 0) sc = -300000 + grow * 2000 + hint_alap[i];
+                    else if (live >= 47 && grow == 0 && usersOf[i].empty()) sc = -150000 + hint_alap[i];
+                    else if (is_new && usersOf[i].empty() && grow <= 0) sc = -50000 + hint_alap[i];
+                    else {
+                        sc = hint_alap[i] * 16 + (is_new ? (grow <= 0 ? -4 : 6) : 0);
+                        if (d_is_live && live <= 44 && (uses_d[i] || (is_cluster[i] && is_new))) sc -= 2000;
+                        if (live >= 45 && grow > 0) sc += 20000 * grow;
+                    }
+                } else if (t == 1) {
+                    // Strict guide_prog ASAP preservation + release pressure safely
+                    if (live >= 46 && grow < 0) sc = -300000 + grow * 2000 + hint_asap[i];
+                    else if (is_new && usersOf[i].empty()) sc = -60000 + hint_asap[i];
+                    else {
+                        sc = hint_asap[i] * 16 + (is_new ? (grow <= 0 ? -4 : 4) : 0);
+                        if (d_is_live && live <= 44 && (uses_d[i] || (is_cluster[i] && is_new))) sc -= 4000;
+                        if (live >= 45 && grow > 0) sc += 20000 * grow;
+                    }
+                } else if (d_is_live && live <= 45 && (uses_d[i] || (is_cluster[i] && is_new))) {
                     if (grow < 0) sc = -250000 + grow * 2000;
                     else if (uses_d[i]) sc = -200000 + grow * 1000;
                     else sc = -160000 + grow * 1000;
                     if (t >= 4) sc += (int)(rng() % 16);
+                } else if (live >= 46 && grow < 0) {
+                    // Under hard register pressure, prioritize freeing a register over cluster forcing
+                    sc = -280000 + grow * 2000 + hint_alap[i];
                 } else if (i == d_node && is_new && step < d_target_step && t < 18) {
                     sc = d_target_step * 8 + 40;
-                    if (live >= 45) sc += grow * 3000;
-                } else if (t == 0 || t == 1) {
-                    if (grow < 0) sc = -100000 + grow * 1000 + hint_alap[i];
-                    else if (is_new && usersOf[i].empty()) sc = -50000 + hint_alap[i];
-                    else sc = hint_alap[i] * 8 + (is_new ? 2 : 0) + (live >= 45 ? grow * 2500 : 0);
+                    if (live >= 44) sc += grow * 4000;
                 } else if (t == 2) {
                     sc = hint_alap[i] * 8 + (is_new ? 1 : 0);
-                    if (live >= 46) sc += grow * 5000;
+                    if (live >= 45) sc += grow * 6000;
                 } else if (t == 3) {
                     bool open_new = (is_new && ((hint_orig[a] < 0) || (hint_orig[b] < 0)));
                     if (grow < 0) sc = -100000 + grow * 1000 + hint_asap[i];
-                    else if (open_new) sc = -40000 + grow * 500 + hint_asap[i];
-                    else sc = hint_asap[i] * 8 + (live >= 45 ? grow * 2500 : 0);
+                    else if (open_new && live <= 44) sc = -40000 + grow * 500 + hint_asap[i];
+                    else sc = hint_asap[i] * 8 + (live >= 44 ? grow * 4000 : 0);
                 } else if (t < 20) {
                     int base_h = (t % 2 == 0) ? hint_alap[i] : hint_asap[i];
                     int jit = (t < 12) ? 24 : 80;
                     if (grow < 0 && live >= 40) sc = -100000 + grow * 2000 + base_h;
                     else {
                         sc = base_h * 8 + (int)(rng() % jit);
-                        if (is_new && (hint_orig[a] < 0 || hint_orig[b] < 0)) sc -= 32;
+                        if (is_new && live <= 43 && (hint_orig[a] < 0 || hint_orig[b] < 0)) sc -= 32;
                         if (usersOf[i].empty()) sc -= 16;
-                        if (live >= 44) sc += grow * 3000;
+                        if (live >= 44) sc += grow * 4000;
                     }
                 } else {
-                    sc = grow * 32;
-                    if (is_new && (hint_orig[a] < 0 || hint_orig[b] < 0)) sc -= 12;
+                    sc = grow * 64 + (live >= 44 ? grow * 4000 : 0);
+                    if (is_new && live <= 43 && (hint_orig[a] < 0 || hint_orig[b] < 0)) sc -= 12;
                     if (usersOf[i].empty()) sc -= 8;
                     sc += (int)(rng() % 12);
                 }
                 if (sc < bs) { bs = sc; bi = (int)k; }
             }
+            if (bi < 0) { ok = false; break; }
 
             int i = ready[bi];
             ready[bi] = ready.back();
@@ -2055,7 +2115,7 @@ static void runLineageSearch(const ProgRec &init_prog,
         st.rounds++;
         W.build(cur_S, M, demo.U_nodes);
         int num_lowcost = 0;
-        buildCandD(cur_S, W, demo.U_nodes, max_mod_cands, round_idx > 0, seenD, candD, num_lowcost);
+        buildCandD(cur_S, M, demo.H_list, W, demo.U_nodes, max_mod_cands, round_idx > 0, seenD, candD, num_lowcost);
         scoreAndExpandModuli(cur_S, demo, W, candD, num_lowcost, top_eval, recent_D, top_mods, st);
 
         std::vector<EvalCandidate> evals;
@@ -2092,7 +2152,7 @@ static void runLineageSearch(const ProgRec &init_prog,
             if (ec.exact_gain > 0) {
                 if (tried_strict >= 16) continue;
                 tried_strict++;
-                SchedResult sr = scheduleClusterModulus(ec.candS, cur_prog, ec.D_val, ec.cluster_vals, 32, 6);
+                SchedResult sr = scheduleClusterModulus(ec.candS, cur_prog, ec.D_val, ec.cluster_vals, 320, 8);
                 if (!sr.ok) {
                     st.sched_fail++;
                     st.strict_sched_fail++;

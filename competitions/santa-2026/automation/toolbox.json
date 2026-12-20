@@ -1,15 +1,40 @@
 {
   "tools": [
     {
+      "name": "shared-modulus-corr-quick",
+      "enabled": false,
+      "cmd_template": "bin/shared_modulus_lns {secs} {seed}",
+      "applies_tag": "correlated_targets,shared_cluster,smooth,lll_hit",
+      "multi_lineage": true,
+      "secs": 8,
+      "runs": 0,
+      "wins": 0,
+      "added_at": "2026-12-20 12:30",
+      "note": "Adaptive-scale multi-target shared composite modulus + target-difference base injection with 320-try order-preserving live<=48 rescue."
+    },
+    {
+      "name": "quotient-cluster-hub-quick",
+      "enabled": false,
+      "cmd_template": "bin/quotient_cluster_lns {secs} {seed} 6 96 0.35",
+      "applies_tag": "fresh,target_chain,three_target_lin,nonwall",
+      "multi_lineage": true,
+      "secs": 8,
+      "runs": 0,
+      "wins": 0,
+      "added_at": "2026-12-20 12:30",
+      "note": "Multi-target bilinear hub hitting-set + target-ratio q*T_a+-r chaining + correlation-cluster demolition with 192-try order-preserving live<=48 rescue."
+    },
+    {
       "name": "vwalk-v3-fresh-quick",
       "enabled": true,
       "cmd_template": "bin/vwalk-v3 {secs} {seed} 0.6 4 0 0 0 0 0 50 12 0 0 1073741824 0 1 1 20000",
       "applies_tag": "fresh",
-      "secs": 10,
+      "multi_lineage": false,
+      "secs": 8,
       "runs": 2,
       "wins": 0,
       "added_at": "2026-12-20 00:10",
-      "note": "Fast 0-token sweep on fresh puzzles only; newly promoted shared tools from Layer 3 get appended here automatically."
+      "note": "Fast 0-token sweep on fresh puzzles only."
     }
   ]
 }

@@ -44,9 +44,9 @@ csv.field_size_limit(1 << 30)
 
 
 def load_puzzle_snippet(pid: str) -> str:
-    prof_path = COMP_DIR / "outputs" / "puzzles" / pid / "profile.json"
+    pdir = COMP_DIR / "outputs" / "puzzles" / pid
+    prof_path = pdir / "profile.json"
     prof = core.load_json(prof_path, {}) or {}
-    # Load targets & current best program length/head
     p_row = None
     for r in csv.DictReader((COMP_DIR / "data" / "puzzles.csv").open()):
         if r["id"] == pid:
@@ -59,10 +59,14 @@ def load_puzzle_snippet(pid: str) -> str:
             if r["id"] == pid:
                 prog = json.loads(r["program"])
                 break
-    note_path = COMP_DIR / "outputs" / "puzzles" / pid / "note.md"
+    note_path = pdir / "note.md"
     prior_note = core.read_text_safe(note_path, 1500)
+    in_files = sorted(str(p.relative_to(COMP_DIR)) for p in pdir.glob("*.in")) if pdir.exists() else []
+    regime = prof.get("regime", "unknown")
+    linked = prof.get("linked_target_cnt", 0)
     return (
-        f"#### Puzzle `{pid}`\n"
+        f"#### Puzzle `{pid}` [REGIME: `{regime}`, linked_targets=`{linked}/{prof.get('nt', 0)}`]\n"
+        f"- Pre-exported solver inputs (`best.in` + independent `alt*.in` lineages): `{in_files}`\n"
         f"- Profile: `{json.dumps(prof, ensure_ascii=False)}`\n"
         f"- Targets ({len(json.loads(p_row['targets'])) if p_row else 0}): `{p_row['targets'] if p_row else '[]'}`\n"
         f"- Current best length: `{len(prog)}` (program file: `outputs/best.csv`, id `{pid}`)\n"
@@ -79,15 +83,24 @@ def build_layer2_prompt(
     timeout_sec: int,
 ) -> str:
     snippets = "\n".join(load_puzzle_snippet(pid) for pid in puzzle_ids)
-    return f"""You are **Layer 2: Per-Puzzle Triage & Tailored Executor** for `santa-2026`.
+    return f"""You are **Layer 2: Per-Puzzle Multi-Target Triage & Tailored Executor** for `santa-2026`.
 Working directory: `{COMP_DIR}`. Mini-batch `{batch_id}` ({len(puzzle_ids)} puzzles): `{puzzle_ids}`.
 
-## GOAL
-Optimize EACH puzzle individually using its mathematical profile + Shared Knowledge!
+## CORE MISSION — OWN-GAIN MULTI-TARGET OPTIMIZATION ONLY
+Public floor merge (`124,193`) has zero moat (any newcomer copies it in 5 minutes). Every win MUST come from our own multi-target structural optimization (`len(cand) < len(floor)`).
+**NEVER optimize 1 target in isolation** (private cones depth<=5 are 100% optimal, H3; naive prime basis is >frontier, H6). Instead, route each puzzle strictly by its **Microscope `REGIME`**:
+
+1. **If `REGIME == "correlated_targets"`** (`linked_targets >= 3`, `shared_cluster`, `lll_hit`, `target_chain`, `horner_prefix`, `smooth`):
+   - Exploit the exact multi-target relations already extracted in `Profile` (`near_ratios_sample`: `T_j = q*T_i ± r`; `close_diffs_sample`; `three_target_lin_sample`; `lll_sample`; `diff_gcd_bases`; `horner_prefix_hits`)!
+   - Demolish correlated target groups TOGETHER (including shared hubs) and resynthesize them as a **Multi-Target Spanning Forest / Shared Composite Base** (`cat outputs/puzzles/<id>/best.in outputs/puzzles/<id>/alt*.in | VW_CPU=1 bin/shared_modulus_lns ...` or `bin/quotient_cluster_lns ...`, or write a custom multi-target arborescence / LLL-chain resynthesizer in `outputs/puzzles/<id>/`).
+2. **If `REGIME == "independent_hubs"`** (`linked_targets == 0`, `smooth == 0%` pure random 50-60b targets):
+   - Do NOT attempt prime factorization or 1-target MITM!
+   - Targets have 0 direct correlation, so you must manufacture **Artificial Shared Hub Networks (`U × U ± W`)** where adding 1–3 intermediate values simultaneously reduces total distance across `>=2..6` targets (cumulative multi-target gain): run multi-lineage cluster hitting-set (`cat outputs/puzzles/<id>/best.in outputs/puzzles/<id>/alt*.in | VW_CPU=1 bin/quotient_cluster_lns ...`), live<=48 convex Sub-DAG multi-output resynthesis (`bin/subdag_lns`), multi-lineage backbone crossover across `best.in` + `alt*.in`, or Hcub cumulative-gain / backward power-ladder anchor synthesis (`bin/hcub_construct`).
+
+## EXECUTION RULES
 - Keep **puzzle-specific scripts/scratch files** strictly inside `outputs/puzzles/<id>/` (DO NOT pollute `src/`, `cpp/`, `HYPOTHESES.md`, `EXPERIMENTS.md`, or `research/SHARED_KNOWLEDGE.md`).
-- For each puzzle, inspect its profile (regwall? high toolkit? shared GCD/diff/ratio? multi-lineage pool? high target/limit?) and try 1–2 focused tailored attacks (e.g., targeted window/subprogram search, custom seed/base from its GCD/diffs, pool crossover, or tailored solver invocation).
-- Wrap any CPU-heavy command with `python3 {BENCH_LOCK} <cmd>`.
-- Verify EVERY candidate with `src/santa/verify.py` (`check()`). Whenever ANY puzzle achieves `len(cand) < len(floor)` or `< len(best)`, immediately save it via:
+- Wrap CPU-heavy runs with `python3 {BENCH_LOCK} <cmd>`.
+- Verify EVERY candidate with `src/santa/verify.py` (`check()`). Whenever ANY puzzle achieves `len(cand) < len(floor)` or `< len(best)`, immediately harvest it via:
   `uv run python src/santa/harvest_own.py <cand_csv> --tag l2-{batch_id}`
   and record a 2-line note in `outputs/puzzles/<id>/note.md`.
 - **TIME BUDGET:** Hard `{timeout_sec}s` timeout (~{max(1, (timeout_sec - 120) // max(1, len(puzzle_ids)))}s per puzzle). Never stall on 1 puzzle; move through all {len(puzzle_ids)} puzzles and return strict JSON.
@@ -126,16 +139,22 @@ def build_layer3a_prompt(
         for obs in r.get("cross_puzzle_observations", [])
     ]
     err_block = f"\n## PREVIOUS VALIDATION ERROR\n{extra_err}\n" if extra_err else ""
-    return f"""You are **Layer 3A: Deep Single-Puzzle Mathematical Dissector** (Gemini Carbon High) for `santa-2026`.
+    return f"""You are **Layer 3A: Deep Multi-Target Mathematical Architect** (Gemini Carbon High) for `santa-2026`.
 Working directory: `{COMP_DIR}`. Target big-fish puzzle(s): `{deep_ids}`.
 
 ## STRICT ROLE RULES
 1. **DO NOT edit, create, or delete any file under `src/`, `cpp/`, `bin/`, or `data/`.**
-2. **TOOL/TIME BUDGET (CRITICAL):** Hard `{cfg['timeouts_sec']['architect']}s` timeout. Do **AT MOST 6 fast read-only inspections** (<= 3 minutes total) to examine the exact numbers & current best program trace of `{deep_ids}`, then **IMMEDIATELY output the final JSON**. NEVER debug solver code in `python3 -c`.
-3. **Core Philosophy ("Optimize per-puzzle, promote only reusable insights"):**
-   - Look closely at the EXACT numbers and current program waste of `{deep_ids}`.
-   - Design 1 (or at most 2) concrete, structurally new optimization plans that can actually beat the current floor length on these puzzle(s).
-   - Set `scope: "puzzle_only"` if the idea exploits structure unique to these exact puzzle(s); set `scope: "generalizable"` (and supply 6–10 matching `validation_puzzle_ids` from `outputs/gap.csv`) if the principle should become a new Shared Knowledge weapon in `automation/toolbox.json`.
+2. **TOOL/TIME BUDGET (CRITICAL):** Hard `{cfg['timeouts_sec']['architect']}s` timeout. Do **AT MOST 6 fast read-only inspections** (<= 3 minutes total) to examine the exact numbers, `outputs/puzzles/<id>/best.in` + `alt*.in` traces, and multi-target structure of `{deep_ids}`, then **IMMEDIATELY output the final JSON**. NEVER debug solver code in `python3 -c`.
+3. **NORTH STAR — GENUINE OWN-GAIN VIA MULTI-TARGET JOINT OPTIMIZATION:**
+   - Ignore medal-cut proximity to the public merge floor: public merge has zero competitive moat. Our sole metric is verified `own_gain_delta > 0` toward #1 (`-4,700` gap).
+   - **Why 1-target moves fail:** 54.7% of all ops live in the **multi-target shared backbone**, while 1-target private cones are already 100% optimal (H3) and naive prime factorization costs MORE than the frontier (H6). Optimizing 1 target in isolation spawns single-use values that bloat length and choke the 48-register file.
+   - **Mandatory Two-Regime Multi-Target Design:**
+     - **For `REGIME == "correlated_targets"`**: Design an algorithm that optimizes the **Multi-Target Relation DAG / Minimum Directed Spanning Arborescence** across all `nt` targets simultaneously (`T_j = q*T_i ± r`, `T_k = a*T_j ± b*T_i ± r`, LLL small-coeff linear combinations, adaptive shared composite base `D`, Horner prefix tree) + shared remainder dictionary.
+     - **For `REGIME == "independent_hubs"`** (`linked_targets == 0`, random 50-60b targets): Design an **Artificial Shared Hub Network** optimizer where candidate intermediate stations `X` (or multi-hub sets `U_new`, backward power/product anchors, Hcub cumulative-gain steps, or multi-lineage `best`+`alt1..3` backbone crossovers) are scored strictly by **simultaneous cost reduction across multiple targets (`Delta Sum_(i in S) dist(U union U_new, T_i)` for `|S| >= 2..nt`)**, demolishing multi-target shared hubs (`th >= 2..12`) rather than only `th == 1` cones!
+   - Set `scope: "puzzle_only"` if tailored to these exact puzzle(s); set `scope: "generalizable"` (and supply 6–10 matching `validation_puzzle_ids` from `outputs/gap.csv` matching the SAME regime, INCLUDING >=3 non-wall high-residual puzzles with `regpeak <= 40` to separate algorithmic leverage from `sched_fail` noise) if it should be promoted into `automation/toolbox.json` & `automation/farm_portfolio.json`.
+   - **Mandatory Engineering Guardrails:**
+     - Estimate candidate dictionary entropy vs target bits in 1 line first (never repeat `|W|^2 ≈ 2^31.2 ≪ 2^60` under-covering).
+     - **Coupled `live <= 48` Scheduling:** Every modified DAG or constructive beam MUST preserve `live <= 48` via either in-state live-register tracking or a **`guide_prog` order-preserving ALAP/ASAP scheduler** (`nfree + freed == 0` guard, no greedy early pull of old `grow<0` nodes, and **`>=192` rescue tries / local backtracking whenever a strict DAG reduction `new_cost < old_cost` is found**). Never lose a strict DAG win to a naive 32-try list scheduler!
    - NEVER use any `family_id` already `LOCKED` below!
 {err_block}
 ## LOCKED FAMILIES (FORBIDDEN)
@@ -169,6 +188,7 @@ Working directory: `{COMP_DIR}`. Run timestamp: `{run_ts}`.
    - If `scope == "puzzle_only"`, place scratch/one-off scripts under `outputs/puzzles/<first_pid>/` (do not clutter `src/`/`cpp/` with throwaway files).
    - If `scope == "generalizable"`, place clean reusable code in `cpp/` (compile `-O3 -std=c++20 -march=native` into `bin/`) or `research/<spec_id>/`.
 2. Verify EVERY generated program with `src/santa/verify.py` (`check()`). Zero invalid programs allowed.
+   - If scheduling a modified DAG under `live <= 48`, ALWAYS include a `guide_prog` order-preserving pass (no forced early reordering of old `grow<0` nodes; skip `nfree + freed == 0` candidates; `>=96` tries for strict DAG reductions) and report `sched_fail` + `strict_sched_fail` separately in `diagnostics`.
 3. Wrap CPU-heavy runs with `python3 {BENCH_LOCK} <cmd>`.
 4. Whenever ANY puzzle beats `outputs/floor_apache.csv` or `outputs/best.csv`, immediately harvest it via:
    `uv run python src/santa/harvest_own.py <cand_csv> --tag {plan['spec_id']}`
