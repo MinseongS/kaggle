@@ -68,6 +68,13 @@
       "wins": 0,
       "reason": "10개 퍼즐(120s×2시드) invalid=0이나 바닥 대비 순감소 0(Σ2430→2430)으로 성공 기준 미달. 순수 q'D±r'(∈W) 엔트로피 벽(2^31.2 vs 2^60)을 P2 잔차·시프트 모듈러스로 돌파해 tight_steps_ge46 반감(163→71, 118→62) 및 엄격 DAG 크기 감소 4건(0183·0218·0067)을 실제 발견했으나 백지 32-try 리스트 스케줄러 sched_fail로 전부 탈락함(차회 시도 시 기존 순서 보존 로컬 삽입/백트래킹 스케줄러 결합 필수).",
       "updated_at": "20261220-0900"
+    },
+    "multi-output-linear-arborescence-lns": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "10개 대상+검증 퍼즐(90s×2시드, 1800 CPU-s) 검증 무결성 100%(invalid=0/20) 및 nfree+freed==0 가드·guide_prog 순서 보존 320-try 스케줄러로 sched_fail=0(비최적 p1_hcub 시드 0229 −24·0417 −4 동작 확인)을 달성했으나, 현행 바닥(124,178) 대비 순감소 0(Σ1359→1359, strict_dag_wins=0)으로 성공 기준(own_gain_delta>=3) 미달. 바닥 DAG에서 저차 RelationBank 타깃(T0..T6)은 이미 지배자 콘 크기 1~2라 3~5줄 타깃 선형식이 역전 불가하고, 고비트 C_tail 타깃(10^11..10^13)은 W±W·공유 P1 히트가 0이며 중간 +X-X 상쇄 구간도 외부 * 싱크에 고정돼 곱셈({*,/}) 공유 앵커 동시 철거 없는 순수 {+,-} 재합성만으로는 엄격 단축이 불가함.",
+      "updated_at": "20261220-1901"
     }
   },
   "refines": {},
@@ -93,6 +100,13 @@
       "at": "20261220-0900",
       "spec_id": "p0183_0258_shmod",
       "family_id": "joint-near-factor-modulus-injection",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
+    },
+    {
+      "at": "20261220-1901",
+      "spec_id": "p0229_0673_linear_arborescence_lns",
+      "family_id": "multi-output-linear-arborescence-lns",
       "verdict": "KILL",
       "own_gain_delta": 0.0
     }

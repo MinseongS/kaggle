@@ -31,7 +31,7 @@
       "applies_tag": "fresh",
       "multi_lineage": false,
       "secs": 8,
-      "runs": 2,
+      "runs": 15,
       "wins": 0,
       "added_at": "2026-12-20 00:10",
       "note": "Fast 0-token sweep on fresh puzzles only."
