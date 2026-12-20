@@ -4,15 +4,15 @@
       "status": "LOCKED",
       "consecutive_failures": 8,
       "wins": 0,
-      "reason": "e027-e040 exhausted TR selection, P1 cache/provenance, depth-2 completeness/MITM, and TR chain tweaks; vwalk v3 frozen at 14.2% recovery as harvest baseline only.",
+      "reason": "e027-e040 + 79 CPU-h farm (0 wins): 1-node TR local tweaks on public floor are permanently exhausted.",
       "locked_at": "2026-12-18 21:00",
-      "updated_at": "2026-12-19 22:45"
+      "updated_at": "2026-12-20 20:22"
     },
     "single-target-private-cone-mitm": {
       "status": "LOCKED",
       "consecutive_failures": 2,
       "wins": 0,
-      "reason": "H3: depth<=5 complete search on 546 private cones found 0 improvements; all gains must come from the shared backbone (54.7% of values).",
+      "reason": "H3: depth<=5 complete search on 546 private cones found 0 improvements.",
       "locked_at": "2026-12-01 21:00",
       "updated_at": "2026-12-19 22:45"
     },
@@ -20,7 +20,7 @@
       "status": "LOCKED",
       "consecutive_failures": 2,
       "wins": 0,
-      "reason": "H4: SA peak 57-68 and exact window DFS TIMEOUT/INFEASIBLE (0/6 repair, 0/4 walls). Live register order must be coupled inside synthesis/search, never decoupled post-hoc.",
+      "reason": "H4: decoupled post-hoc register scheduling fails; live<=48 must stay coupled.",
       "locked_at": "2026-12-04 21:00",
       "updated_at": "2026-12-19 22:45"
     },
@@ -28,7 +28,7 @@
       "status": "LOCKED",
       "consecutive_failures": 2,
       "wins": 0,
-      "reason": "H2: 996/1000 puzzles have 0 constants linking >=3 targets by 1-op; backbone 60s on fresh 38 puzzles gave 0 gain.",
+      "reason": "H2: 996/1000 puzzles have 0 constants linking >=3 targets by 1-op.",
       "locked_at": "2026-12-03 20:30",
       "updated_at": "2026-12-19 22:45"
     },
@@ -36,7 +36,7 @@
       "status": "LOCKED",
       "consecutive_failures": 2,
       "wins": 0,
-      "reason": "H6: multiplicative smooth prime basis lower bound (35.7k) > frontier (33,190); shared q*B+r targets already within analytic cost.",
+      "reason": "H6: 48-prime basis lower bound (35.7k) > frontier (33,190).",
       "locked_at": "2026-12-03 21:00",
       "updated_at": "2026-12-19 22:45"
     },
@@ -44,37 +44,41 @@
       "status": "LOCKED",
       "consecutive_failures": 2,
       "wins": 0,
-      "reason": "H7: exact 1-op minimum cover strictly shorter than original bundle always created DAG cycles (0 valid strict gains in ~3 CPU-h).",
+      "reason": "H7: 1-op minimum cover without layer restructuring creates 100% DAG cycles.",
       "locked_at": "2026-12-01 09:00",
       "updated_at": "2026-12-19 22:45"
     },
     "naive-greedy-seed-s0": {
-      "status": "ACTIVE",
-      "consecutive_failures": 1,
+      "status": "LOCKED",
+      "consecutive_failures": 2,
       "wins": 0,
-      "reason": "H5 M0 run 1 (h5m0): constructor v0 seeds stalled at 1.15-2.3x floor under vwalk v3 (reg wall on 4/10 + set stall on 6/10). Next attempt must use live<=48 register-aware cumulative-gain constructor (e.g. Hcub) before spending run 2.",
-      "updated_at": "2026-12-19 09:19"
+      "reason": "Retired by user directive (2026-12-20): naive single-target greedy constructor v0 superseded by multi-target genesis + deep ruin-anneal.",
+      "locked_at": "2026-12-20 20:22",
+      "updated_at": "2026-12-20 20:22"
     },
     "bilinear-quotient-cluster-lns": {
-      "status": "ACTIVE",
-      "consecutive_failures": 1,
+      "status": "LOCKED",
+      "consecutive_failures": 2,
       "wins": 0,
-      "reason": "10개 대상+검증 퍼즐(120s×2시드) 검증 통과율 100%(invalid=0) 및 기존 순서 유도 ALAP/ASAP 스케줄러로 best 계보 sched_fail=0·alt 계보 엄격 단축(-1~-2)을 확인했으나, 바닥(floor_apache.csv) 대비 순감소 0(Σ2430→2430)으로 성공 기준 미달. 프론티어 58~60비트 priv=5..7 콘(대수 깊이 3~4) 대비 아핀 역상+W 쌍선형 합성 비용(6~7줄)이 동급이라 단일 패스 축소에 한계가 있음.",
-      "updated_at": "20261220-0900"
+      "reason": "Retired by user directive (2026-12-20): e041 + 1,236 farm runs (15.5 CPU-h, 0 wins) proved monotone Delta<=0 local cone LNS on frozen public backbone cannot cross 37-value basins.",
+      "locked_at": "2026-12-20 20:22",
+      "updated_at": "2026-12-20 20:22"
     },
     "joint-near-factor-modulus-injection": {
-      "status": "ACTIVE",
-      "consecutive_failures": 1,
+      "status": "LOCKED",
+      "consecutive_failures": 2,
       "wins": 0,
-      "reason": "10개 퍼즐(120s×2시드) invalid=0이나 바닥 대비 순감소 0(Σ2430→2430)으로 성공 기준 미달. 순수 q'D±r'(∈W) 엔트로피 벽(2^31.2 vs 2^60)을 P2 잔차·시프트 모듈러스로 돌파해 tight_steps_ge46 반감(163→71, 118→62) 및 엄격 DAG 크기 감소 4건(0183·0218·0067)을 실제 발견했으나 백지 32-try 리스트 스케줄러 sched_fail로 전부 탈락함(차회 시도 시 기존 순서 보존 로컬 삽입/백트래킹 스케줄러 결합 필수).",
-      "updated_at": "20261220-0900"
+      "reason": "Retired by user directive (2026-12-20): e042 + 1,224 farm runs (15.3 CPU-h, 0 wins) proved monotone Delta<=0 single-modulus injection on frozen public backbone yields 0 floor wins.",
+      "locked_at": "2026-12-20 20:22",
+      "updated_at": "2026-12-20 20:22"
     },
     "multi-output-linear-arborescence-lns": {
-      "status": "ACTIVE",
-      "consecutive_failures": 1,
+      "status": "LOCKED",
+      "consecutive_failures": 2,
       "wins": 0,
-      "reason": "10개 대상+검증 퍼즐(90s×2시드, 1800 CPU-s) 검증 무결성 100%(invalid=0/20) 및 nfree+freed==0 가드·guide_prog 순서 보존 320-try 스케줄러로 sched_fail=0(비최적 p1_hcub 시드 0229 −24·0417 −4 동작 확인)을 달성했으나, 현행 바닥(124,178) 대비 순감소 0(Σ1359→1359, strict_dag_wins=0)으로 성공 기준(own_gain_delta>=3) 미달. 바닥 DAG에서 저차 RelationBank 타깃(T0..T6)은 이미 지배자 콘 크기 1~2라 3~5줄 타깃 선형식이 역전 불가하고, 고비트 C_tail 타깃(10^11..10^13)은 W±W·공유 P1 히트가 0이며 중간 +X-X 상쇄 구간도 외부 * 싱크에 고정돼 곱셈({*,/}) 공유 앵커 동시 철거 없는 순수 {+,-} 재합성만으로는 엄격 단축이 불가함.",
-      "updated_at": "20261220-1901"
+      "reason": "Retired as standalone floor polisher (2026-12-20): e043 proved {+,-} additive layer is already globally optimal when {*,/} anchors stay frozen (kept strictly as Stage-2 compressor on newly generated/ruined backbones where it yields -21..-49 ops in 3s).",
+      "locked_at": "2026-12-20 20:22",
+      "updated_at": "2026-12-20 20:22"
     }
   },
   "refines": {},

@@ -23,16 +23,12 @@
 - 12-20 저녁 기준 컷−바닥(바닥 124,178): 동 0 / 은 −46 (124,132) / **금 −2,081 (122,097)** / **#1 −4,812 (119,366)**.
 - 금 컷은 하루 ~−85, 바닥은 ~−17 로 움직여 마감 금 갭 추정 ≈ −3,000 이상, #1 갭은 −4,700+ 수준 → 단일 목표가 아닌 **공유 뼈대(54.7%)의 다중 목표 동시 재합성(`CORR` 연관 트리 + `HUBS` 인공 환승망)** 돌파가 필수다.
 
-## 활성 트랙 (2026-12-19 AGY 4단계 파이프라인 전환 후)
-- **운영 전환 (12-19)**: 12-12 체크포인트 미달 후 "사용자 판단 대기" 데드락을 해소하기 위해 Antigravity 4단계 파이프라인(`Stage 0 Ops → Stage 1 Carbon Architect → Stage 2 Neon Builder → Stage 3 Carbon Judge`)과 `automation/track_ledger.json` 자율 2연속 실패 서킷 브레이커를 도입.
-- **E — 자체 엔진 `cpp/vwalk.cpp` [동결·잠금: `vwalk-tr-local-tweaks`]**: 공식 60s×2 `vwalk-v3` recov 14.2% / redisc 14.5%. TR 선택(e033–e035)·처리량(e036)·깊이2 완전성(e039)·TR 연쇄(e040) 전부 소진되어 미세 변형을 영구 잠금하고 **트랙 C 팜 베이스라인으로만** 사용.
-- **A — 이득 출처 분석 [A2 완료]**: A1(12-05) 공개 −1 = 값 ~40% 교체 표류. A2(12-18) `src/santa/gap.py` → `outputs/gap.csv` (잔차 vs 이후 공개 감소 Spearman 0.53) 완료, Stage 0 `scripts/santa_state.py` 에서 매 실행 갱신.
-- **C — 상시 연산 `src/santa/farm.py` [가동]**: `nice 15`, 6코어 저우선순위 상주 팜. `automation/farm_portfolio.json` (초기: `vwalk-v3`, `fresh_and_top_prio`, UCB 수율 가중) 기반 자동 수확 → `outputs/own/farm-best.csv`. Stage 2 벤치 실행 시 `/tmp/agy-bench.active` 감지해 자동 일시정지.
-- **D — 구조적으로 다른 새 패러다임 [최우선 탐색 슬롯 ×2]**: 판정은 "같은 CPU 에서 기준선 대비 하강 곡선" 또는 "바닥 대비 검증된 자체 이득(`own_gain_delta > 0`)".
-  - **H5 다른 basin 시드**: M0 run 1/2 (`h5m0`, 12-19) 음성 — 자체 구성기 v0 시드는 vwalk v3 로 바닥 1.15–2.3× 정체(큰 4퍼즐 레지 벽, 6퍼즐 집합 정체). 남은 run 2 는 **구성 중 live≤48 을 유지하는 누적 이득 구성기(Hcub 등)** 시드 품질(바닥 ≤1.1×)을 먼저 확인한 뒤에만 사용. 단 `r001`(12-20)에서 `pool_programs.csv` 내부에 이미 Jaccard<0.2 인 독립 Apache 기저(`best`+5~+11줄)가 퍼즐당 5~6개씩 존재함을 확인.
-  - **아핀-몫 쌍선형 클러스터 LNS (`bilinear-quotient-cluster-lns`, 실패 1/2, `e041`)**: 상방 폐집합 철거 + 기존 순서 유도(ALAP/ASAP) `live≤48` 스케줄러로 `best` 계보 `sched_fail=0` 과 `alt` 계보 엄격 단축(-1~-2)을 검증했으나, 프론티어 58~60b `priv=5..7` 콘(대수 깊이 3~4) 대비 `U×U` 역상 + `W=U∪P1` 쌍선형 합성 비용(6~7줄)이 동급이라 바닥 이득 0.
-  - **공용 합성 모듈러스 역주입 (`joint-near-factor-modulus-injection`, 실패 1/2, `e042`)**: 순수 `q'D±r'(∈W)` 의 엔트로피 벽(`2^31.2` vs `2^60`)을 `r'∈P2(U)` + 시프트 모듈러스 `(D±u)q'±r'` + 타깃 체인으로 돌파해 중립 주입만으로 `tight_steps_ge46` 반감(163→71, 0258 118→62) 및 **엄격 DAG 단축 4건(`0183·0218·0067`)을 실제 발견**했으나, 백지 32-try 리스트 스케줄러 `sched_fail`로 전부 기각됨 → 차회에는 **`e041`/`e043`의 기존 순서 보존 320-try/백트래킹 `live≤48` 스케줄러를 `e042`의 엄격 DAG 감소 후보에 결합**하거나, `fresh`/저압력(`regpeak<45`) 고잔차 퍼즐 및 다계보(`alt1..alt5`) 교차·`backward-anchor-pursuit` 노선으로 공략.
-  - **볼록 다출력 선형 숲 & 타깃 선형 수목 LNS (`multi-output-linear-arborescence-lns`, 실패 1/2, `e043`)**: 볼록 `{+,-}` 부분그래프 기호 상쇄 + 다중 타깃 선형식 은행(`RelationBank` 500+개) + Hcub 부호 쌍 CSE + `nfree+freed==0` 320-try/백트래킹 구출 스케줄러로 비최적 시드(`0229` −24, `0417` −4) 및 바닥 10퍼즐×90s×2시드 무결성·`sched_fail=0`을 검증했으나 바닥 대비 순감소 0(Σ1,359→1,359). 저차 타깃은 이미 지배자 콘 1~2줄이고 중간 `+X-X` 노드는 외부 `*` 싱크에 묶여 있으므로, 차회에는 `{*,/}` 공유 곱셈 앵커와 부착 `{+,-}` 층을 함께 허무는 혼합 대수 LNS가 필요.
+## 활성 트랙 (2026-12-20 20:25 전면 폐기 및 백지 생성·대규모 파괴 재구축 전환 후)
+- **전면 폐기 선언 (12-20 저녁)**: 공개 해(`best.csv`)의 곱셈(`{*,/}`) 뼈대를 90% 그대로 둔 채 `Δ ≤ 0`(단조 감소/평탄)으로 국소 영역만 갈아끼우던 모든 트랙(`vwalk-tr-local-tweaks` 79h +0, `bilinear-quotient-cluster-lns` 15.5h +0, `joint-near-factor-modulus-injection` 15.3h +0, `multi-output-linear-arborescence-lns` 바닥 단독 `e043` +0, `naive-greedy-seed-s0`)을 **`track_ledger.json` 에서 영구 잠금(`LOCKED`)·폐기**했다.
+- **신규 주력 트랙 G — 전면 파괴 & 백지 다중목표 생성·슬랙 어닐링 (`cpp/genesis_ruin.cpp`, `scripts/genesis_cascade.py`)**:
+  - **G1 (순수 백지 다중목표 생성 연쇄, `--mode scratch`)**: 공개 해를 전혀 쓰지 않고 `(starts, targets, limit)` 에서 출발해 다중 스케일 Hcub(`bin/hcub_construct --multi-out 3`) → `linear_arborescence_lns`(실측 3초 `−21~−49줄`) → `quotient_cluster_lns`(`nfree+freed==0` 수정본) → `genesis_ruin`(다기저 교차 + 슬랙 어닐링 + Thm5 녹아웃)으로 연쇄 하강(실측 `scored_0549` 18초 만에 `182 → 117`, 바닥 `1.18×`, `ok=True`)시켜 독자 골짜기(Planted Maze 탈출)를 개척한다. 다음 연구 목표는 백지 생성기의 초기 곱셈 뼈대(역방향 사다리·타깃 스패닝 수목 결합) 품질을 높여 순수 백지 출발만으로 `< 1.0×` 바닥을 돌파하는 것이다.
+  - **G2 (곱셈 허브 25~50% 대규모 파괴 + 다기저 교차 슬랙 어닐링, `--mode tear`)**: `{*,/}` 곱셈 허브와 하류 `{+,-}` 층을 연결 성분 단위로 25~50% 파괴·Tabu 격리하고 백지 생성 기저와 집합 교차(`basinCrossover`)한 뒤, `+1~+6` 언덕 넘기(Slack)와 비트 병렬 Horn 녹아웃·320-try `live≤48` 구출 스케줄러로 새 전역 구조로 붕괴시킨다.
+- **C — 상시 연산 `src/santa/farm.py`**: 기존 무득점 솔버 4종 단독 운용을 전부 폐기하고, 검증된 신규 `genesis-cascade-tear` / `genesis-ruin-deep` 포트폴리오만 가동한다.
 
 ## (참고) 이전 E 트랙 상세 이력 (동결 전 기록)
 - **E — 자체 엔진 `cpp/vwalk.cpp` (기존 H1, 장기 인프라)**. 실행 2회 예산 규칙 대신 **날짜 체크포인트**로 관리. 세션이 바뀌어도 이어지도록 진행 상태·다음 단계를 `research/engine/PLAN.md` 에 유지.

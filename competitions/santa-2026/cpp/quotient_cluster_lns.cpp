@@ -508,15 +508,16 @@ static SchedResult schedule_cluster_live48(const State &S, const ProgRec &guide_
                 const Val &x = S.V[i];
                 int a = x.a, b = x.b;
                 int freed = (remUses[a] == 1) + (b != a && remUses[b] == 1);
+                if (!usersOf[i].empty() && nfree + freed == 0) continue;
                 int grow = (usersOf[i].empty() ? 0 : 1) - freed;
                 bool is_new = (hint_orig[i] < 0);
 
                 int sc = 0;
                 if (t == 0) {
-                    // Exact order-guided ALAP for new mini-cones + immediate sink/free drain
-                    if (grow < 0) sc = -100000 + grow * 1000 + hint_alap[i];
+                    // Strict order-guided ALAP (only force grow<0 early when live>=45)
+                    if (live >= 45 && grow < 0) sc = -100000 + grow * 1000 + hint_alap[i];
                     else if (is_new && usersOf[i].empty()) sc = -50000 + hint_alap[i];
-                    else sc = hint_alap[i] * 8 + (is_new ? 2 : 0) + (live >= 45 ? grow * 2000 : 0);
+                    else sc = hint_alap[i] * 8 + (is_new ? 2 : 0) + (live >= 45 ? grow * 4000 : 0);
                 } else if (t == 1) {
                     // Exact order-guided pure hint_alap (100% faithful to guide_prog on U)
                     sc = hint_alap[i] * 8 + (is_new ? 1 : 0);
