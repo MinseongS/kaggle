@@ -18,7 +18,7 @@
     "batch_size_per_run": 50,
     "triage_k": 10,
     "deep_k": 2,
-    "layer2_model": "gemini-4-neon-high",
+    "layer2_model": "gemini-helium-high",
     "layer2_timeout_sec": 900
   },
   "hooks": {

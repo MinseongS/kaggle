@@ -103,7 +103,7 @@ Public floor merge (`124,193`) has zero moat (any newcomer copies it in 5 minute
 - Verify EVERY candidate with `src/santa/verify.py` (`check()`). Whenever ANY puzzle achieves `len(cand) < len(floor)` or `< len(best)`, immediately harvest it via:
   `uv run python src/santa/harvest_own.py <cand_csv> --tag l2-{batch_id}`
   and record a 2-line note in `outputs/puzzles/<id>/note.md`.
-- **TIME BUDGET:** Hard `{timeout_sec}s` timeout (~{max(1, (timeout_sec - 120) // max(1, len(puzzle_ids)))}s per puzzle). Never stall on 1 puzzle; move through all {len(puzzle_ids)} puzzles and return strict JSON.
+- **TIME BUDGET (CRITICAL — NO BACKGROUND TASKS):** Hard `{timeout_sec}s` timeout. **NEVER launch async/background tasks** (`WaitMsBeforeAsync` must wait synchronously or run a single Python driver script with `timeout=240` wall-seconds total across all {len(puzzle_ids)} puzzles). Finish all solver runs within **<= 4 minutes wall time total** so you ALWAYS have plenty of time to harvest wins and return strict JSON!
 
 ## SHARED KNOWLEDGE (`research/SHARED_KNOWLEDGE.md`)
 {shared_knowledge}
