@@ -1,6 +1,6 @@
 {
   "round": 1,
-  "cursor": 150,
+  "cursor": 200,
   "min_waste": 15.0,
   "batch_size_default": 50,
   "total_puzzles_in_round": 503,
@@ -155,6 +155,45 @@
     "scored_0610",
     "scored_0664",
     "scored_0912",
+    "scored_0451",
+    "scored_0150",
+    "scored_0764",
+    "scored_0293",
+    "scored_0608",
+    "scored_0867",
+    "scored_0716",
+    "scored_0966",
+    "scored_0951",
+    "scored_0831",
+    "scored_0761",
+    "scored_0688",
+    "scored_0135",
+    "scored_0180",
+    "scored_0782",
+    "scored_0458",
+    "scored_0797",
+    "scored_0954",
+    "scored_0598",
+    "scored_0500",
+    "scored_0757",
+    "scored_0199",
+    "scored_0071",
+    "scored_0336",
+    "scored_0078",
+    "scored_0431",
+    "scored_0696",
+    "scored_0955",
+    "scored_0220",
+    "scored_0395",
+    "scored_0467",
+    "scored_0563",
+    "scored_0733",
+    "scored_0615",
+    "scored_0463",
+    "scored_0311",
+    "scored_0044",
+    "scored_0528",
+    "scored_0147",
     "scored_0612",
     "scored_0087",
     "scored_0593",
@@ -236,7 +275,6 @@
     "scored_0313",
     "scored_0167",
     "scored_0876",
-    "scored_0764",
     "scored_0381",
     "scored_0692",
     "scored_0748",
@@ -293,7 +331,6 @@
     "scored_0530",
     "scored_0964",
     "scored_0847",
-    "scored_0150",
     "scored_0518",
     "scored_0179",
     "scored_0520",
@@ -310,13 +347,11 @@
     "scored_0411",
     "scored_0678",
     "scored_0139",
-    "scored_0458",
     "scored_0047",
     "scored_0158",
     "scored_0375",
     "scored_0706",
     "scored_0040",
-    "scored_0608",
     "scored_0745",
     "scored_0670",
     "scored_0397",
@@ -328,61 +363,34 @@
     "scored_0920",
     "scored_0344",
     "scored_0551",
-    "scored_0782",
     "scored_0969",
     "scored_0538",
-    "scored_0757",
     "scored_0434",
     "scored_0990",
     "scored_0257",
     "scored_0281",
     "scored_0173",
-    "scored_0867",
-    "scored_0688",
     "scored_0663",
-    "scored_0966",
     "scored_0788",
-    "scored_0716",
-    "scored_0951",
-    "scored_0831",
     "scored_0054",
     "scored_0594",
-    "scored_0761",
-    "scored_0135",
-    "scored_0180",
     "scored_0026",
     "scored_0531",
     "scored_0080",
     "scored_0900",
-    "scored_0598",
     "scored_0666",
     "scored_0549",
-    "scored_0071",
-    "scored_0199",
-    "scored_0500",
-    "scored_0954",
     "scored_0384",
     "scored_0023",
-    "scored_0078",
-    "scored_0336",
     "scored_0747",
     "scored_0812",
     "scored_0930",
-    "scored_0431",
     "scored_0659",
-    "scored_0955",
-    "scored_0395",
-    "scored_0467",
-    "scored_0563",
     "scored_0609",
-    "scored_0696",
     "scored_0386",
-    "scored_0733",
-    "scored_0220",
     "scored_0991",
     "scored_0783",
     "scored_0403",
-    "scored_0615",
     "scored_0707",
     "scored_0161",
     "scored_0943",
@@ -392,28 +400,22 @@
     "scored_0713",
     "scored_0367",
     "scored_0787",
-    "scored_0797",
     "scored_0030",
     "scored_0479",
     "scored_0489",
-    "scored_0463",
     "scored_0588",
     "scored_0605",
     "scored_0442",
     "scored_0574",
-    "scored_0311",
     "scored_0726",
     "scored_0671",
     "scored_0712",
     "scored_0339",
     "scored_0978",
     "scored_0110",
-    "scored_0044",
-    "scored_0528",
     "scored_0157",
     "scored_0679",
     "scored_0335",
-    "scored_0147",
     "scored_0806",
     "scored_0686",
     "scored_0881",
@@ -473,7 +475,6 @@
     "scored_0504",
     "scored_0482",
     "scored_0469",
-    "scored_0293",
     "scored_0208",
     "scored_0965",
     "scored_0076",
@@ -482,7 +483,6 @@
     "scored_0816",
     "scored_0793",
     "scored_0580",
-    "scored_0451",
     "scored_0649",
     "scored_0884",
     "scored_0440",
@@ -2669,8 +2669,783 @@
         "independent_hubs"
       ],
       "waste_score": 48.5
+    },
+    "scored_0451": {
+      "scanned_round": 1,
+      "last_len": 103,
+      "tags": [
+        "fresh",
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 38.1
+    },
+    "scored_0150": {
+      "scanned_round": 1,
+      "last_len": 153,
+      "tags": [
+        "fresh",
+        "regwall",
+        "maze",
+        "high_toolkit",
+        "high_resid",
+        "div_room",
+        "independent_hubs"
+      ],
+      "waste_score": 45.5
+    },
+    "scored_0764": {
+      "scanned_round": 1,
+      "last_len": 179,
+      "tags": [
+        "fresh",
+        "regwall",
+        "maze",
+        "high_toolkit",
+        "shared_cluster",
+        "high_resid",
+        "lll_hit",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 50.8
+    },
+    "scored_0293": {
+      "scanned_round": 1,
+      "last_len": 174,
+      "tags": [
+        "fresh",
+        "regwall",
+        "maze",
+        "shared_cluster",
+        "three_target_lin",
+        "lll_hit",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 23.2
+    },
+    "scored_0608": {
+      "scanned_round": 1,
+      "last_len": 136,
+      "tags": [
+        "nonwall",
+        "maze",
+        "shared_cluster",
+        "high_resid",
+        "lll_hit",
+        "target_chain",
+        "correlated_targets"
+      ],
+      "waste_score": 38.9
+    },
+    "scored_0867": {
+      "scanned_round": 1,
+      "last_len": 82,
+      "tags": [
+        "nonwall",
+        "high_toolkit",
+        "high_resid",
+        "div_room",
+        "independent_hubs"
+      ],
+      "waste_score": 33.2
+    },
+    "scored_0716": {
+      "scanned_round": 1,
+      "last_len": 105,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "correlated_targets"
+      ],
+      "waste_score": 40.5
+    },
+    "scored_0966": {
+      "scanned_round": 1,
+      "last_len": 78,
+      "tags": [
+        "nonwall",
+        "high_ratio",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "correlated_targets"
+      ],
+      "waste_score": 40.5
+    },
+    "scored_0951": {
+      "scanned_round": 1,
+      "last_len": 81,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.8
+    },
+    "scored_0831": {
+      "scanned_round": 1,
+      "last_len": 83,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 42.1
+    },
+    "scored_0761": {
+      "scanned_round": 1,
+      "last_len": 87,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 41.9
+    },
+    "scored_0688": {
+      "scanned_round": 1,
+      "last_len": 147,
+      "tags": [
+        "nonwall",
+        "maze",
+        "high_resid",
+        "div_room",
+        "independent_hubs"
+      ],
+      "waste_score": 32.2
+    },
+    "scored_0135": {
+      "scanned_round": 1,
+      "last_len": 84,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 41.5
+    },
+    "scored_0180": {
+      "scanned_round": 1,
+      "last_len": 77,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 41.3
+    },
+    "scored_0782": {
+      "scanned_round": 1,
+      "last_len": 137,
+      "tags": [
+        "nonwall",
+        "maze",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "lll_hit",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.3
+    },
+    "scored_0458": {
+      "scanned_round": 1,
+      "last_len": 136,
+      "tags": [
+        "nonwall",
+        "maze",
+        "high_toolkit",
+        "shared_cluster",
+        "high_resid",
+        "lll_hit",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 40.9
+    },
+    "scored_0797": {
+      "scanned_round": 1,
+      "last_len": 69,
+      "tags": [
+        "nonwall",
+        "high_resid",
+        "multi_lineage",
+        "independent_hubs"
+      ],
+      "waste_score": 29.5
+    },
+    "scored_0954": {
+      "scanned_round": 1,
+      "last_len": 70,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "hidden_affine_base",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 40.5
+    },
+    "scored_0598": {
+      "scanned_round": 1,
+      "last_len": 74,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 40.5
+    },
+    "scored_0500": {
+      "scanned_round": 1,
+      "last_len": 75,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 38.0
+    },
+    "scored_0757": {
+      "scanned_round": 1,
+      "last_len": 118,
+      "tags": [
+        "nonwall",
+        "maze",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 40.0
+    },
+    "scored_0199": {
+      "scanned_round": 1,
+      "last_len": 88,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 40.3
+    },
+    "scored_0071": {
+      "scanned_round": 1,
+      "last_len": 101,
+      "tags": [
+        "nonwall",
+        "high_ratio",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "correlated_targets"
+      ],
+      "waste_score": 38.3
+    },
+    "scored_0336": {
+      "scanned_round": 1,
+      "last_len": 140,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 38.8
+    },
+    "scored_0078": {
+      "scanned_round": 1,
+      "last_len": 98,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 40.1
+    },
+    "scored_0431": {
+      "scanned_round": 1,
+      "last_len": 75,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.7
+    },
+    "scored_0696": {
+      "scanned_round": 1,
+      "last_len": 71,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.7
+    },
+    "scored_0955": {
+      "scanned_round": 1,
+      "last_len": 77,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.7
+    },
+    "scored_0220": {
+      "scanned_round": 1,
+      "last_len": 99,
+      "tags": [
+        "nonwall",
+        "high_ratio",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "correlated_targets"
+      ],
+      "waste_score": 37.5
+    },
+    "scored_0395": {
+      "scanned_round": 1,
+      "last_len": 79,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.5
+    },
+    "scored_0467": {
+      "scanned_round": 1,
+      "last_len": 85,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.5
+    },
+    "scored_0563": {
+      "scanned_round": 1,
+      "last_len": 95,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 39.5
+    },
+    "scored_0733": {
+      "scanned_round": 1,
+      "last_len": 85,
+      "tags": [
+        "nonwall",
+        "high_toolkit",
+        "high_resid",
+        "multi_lineage",
+        "independent_hubs"
+      ],
+      "waste_score": 29.9
+    },
+    "scored_0615": {
+      "scanned_round": 1,
+      "last_len": 100,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 38.7
+    },
+    "scored_0463": {
+      "scanned_round": 1,
+      "last_len": 94,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 37.7
+    },
+    "scored_0311": {
+      "scanned_round": 1,
+      "last_len": 96,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 37.3
+    },
+    "scored_0044": {
+      "scanned_round": 1,
+      "last_len": 71,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "three_target_lin",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "correlated_targets"
+      ],
+      "waste_score": 34.9
+    },
+    "scored_0528": {
+      "scanned_round": 1,
+      "last_len": 122,
+      "tags": [
+        "shared_cluster",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 32.9
+    },
+    "scored_0147": {
+      "scanned_round": 1,
+      "last_len": 87,
+      "tags": [
+        "nonwall",
+        "shared_cluster",
+        "hidden_affine_base",
+        "smooth",
+        "high_resid",
+        "multi_lineage",
+        "lll_hit",
+        "horner_prefix",
+        "target_chain",
+        "div_room",
+        "correlated_targets"
+      ],
+      "waste_score": 36.5
+    },
+    "scored_0612": {
+      "scanned_round": 1,
+      "last_len": 243,
+      "tags": [
+        "regwall",
+        "high_ratio",
+        "high_toolkit",
+        "high_resid",
+        "multi_lineage",
+        "independent_hubs"
+      ],
+      "waste_score": 50.8
+    },
+    "scored_0087": {
+      "scanned_round": 1,
+      "last_len": 230,
+      "tags": [
+        "regwall",
+        "high_ratio",
+        "high_toolkit",
+        "high_resid",
+        "multi_lineage",
+        "independent_hubs"
+      ],
+      "waste_score": 50.6
+    },
+    "scored_0593": {
+      "scanned_round": 1,
+      "last_len": 216,
+      "tags": [
+        "regwall",
+        "high_toolkit",
+        "high_resid",
+        "multi_lineage",
+        "independent_hubs"
+      ],
+      "waste_score": 50.6
+    },
+    "scored_0906": {
+      "scanned_round": 1,
+      "last_len": 193,
+      "tags": [
+        "regwall",
+        "high_toolkit",
+        "high_resid",
+        "multi_lineage",
+        "div_room",
+        "independent_hubs"
+      ],
+      "waste_score": 52.6
+    },
+    "scored_0001": {
+      "scanned_round": 1,
+      "last_len": 214,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_toolkit",
+        "high_resid",
+        "independent_hubs"
+      ],
+      "waste_score": 46.1
+    },
+    "scored_0123": {
+      "scanned_round": 1,
+      "last_len": 202,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_toolkit",
+        "high_resid",
+        "independent_hubs"
+      ],
+      "waste_score": 45.9
+    },
+    "scored_0796": {
+      "scanned_round": 1,
+      "last_len": 204,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_toolkit",
+        "high_resid",
+        "div_room",
+        "independent_hubs"
+      ],
+      "waste_score": 48.1
+    },
+    "scored_0370": {
+      "scanned_round": 1,
+      "last_len": 248,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_ratio",
+        "high_toolkit",
+        "high_resid",
+        "independent_hubs"
+      ],
+      "waste_score": 45.5
+    },
+    "scored_0002": {
+      "scanned_round": 1,
+      "last_len": 228,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_ratio",
+        "high_toolkit",
+        "high_resid",
+        "independent_hubs"
+      ],
+      "waste_score": 45.3
+    },
+    "scored_0762": {
+      "scanned_round": 1,
+      "last_len": 249,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_ratio",
+        "high_toolkit",
+        "high_resid",
+        "independent_hubs"
+      ],
+      "waste_score": 45.3
+    },
+    "scored_0959": {
+      "scanned_round": 1,
+      "last_len": 215,
+      "tags": [
+        "regwall",
+        "maze",
+        "high_toolkit",
+        "high_resid",
+        "independent_hubs"
+      ],
+      "waste_score": 45.3
     }
   },
-  "batches_completed": 3,
-  "updated_at": "2026-12-20 21:00:31"
+  "batches_completed": 4,
+  "updated_at": "2026-12-21 09:01:23"
 }

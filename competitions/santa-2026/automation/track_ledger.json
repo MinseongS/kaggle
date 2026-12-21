@@ -93,6 +93,20 @@
       "wins": 0,
       "reason": "genesis_ruin의 ruin=0 기아 및 live==48 싱크 OOR 자폭 버그를 완전 해결하고(10퍼즐×40s×2시드 ruin_acc=379, sched_fail=0, 무효 0, 백지 scored_0826 362→316) --resume-prefix 접두사 재합성을 검증했으나, +9~+12 쇼크웨이브 후 24내부+50외부 스텝 주기 리셋과 1단계 탐욕 재성장이 기존 바닥(Σ1,736→1,736, min_set==best)까지만 복귀해 바닥 엄격 갱신 성공 기준(own_gain_delta>0) 미달. (실패 1/2)",
       "updated_at": "20261220-2100"
+    },
+    "horner-peel-superhub-arborescence-genesis": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "순수 백지 9퍼즐 A/B(45s×2시드, 무효 0, sched_fail=0)에서 2단 Horner·유리수 역박리(0451 파생 18/31, 70ms)와 동적 구간 핀(maxpin=13)으로 hcub 대조군 대비 Σ1,107→1,074(-33, 7/9 승, 0764 -14, 0716·0458 -7, 0451 123→119) 및 비-벽 CORR 8퍼즐 평균 1.1261x(합 1.1325x)를 달성해 e044(1.138x)를 경신했으나, 26~45b 상위 루트 타깃들의 개별 마감(각 4~7 priv op)으로 성공 기준(평균 <=1.04x 및 바닥 하향 돌파, own_gain_delta>0)에 미달함. (실패 1/2)",
+      "updated_at": "20261221-0901"
+    },
+    "vertical-cone-superhub-ruin-collapse": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "Layer 3B 빌더가 4대 수술(수직 타깃-클러스터 콘 파괴 + 공동 몫 슈퍼허브 재성장 + 루프 내 기호 {+,-} CSE + 1-op 리머티리얼라이제이션 스케줄러) 동시 구현 과적으로 exit=3 오류(구현 파일 0, 빌드·스모크·A/B 미수행, own_gain_delta=0)로 종료됨. 알고리즘 반증이 아닌 스펙 과적 실패이므로 잔여 1/2 시도는 클램핑 해제 수직 파괴 + 루프 내 {+,-}/허브 붕괴 최소 코어(--ortho-litmus 통과)로 경량 분리해야 함. (실패 1/2)",
+      "updated_at": "20261221-0901"
     }
   },
   "refines": {},
@@ -139,6 +153,20 @@
       "at": "20261220-2100",
       "spec_id": "p0826_0154_deep_mult_teardown_anneal",
       "family_id": "deep-mult-hub-teardown-anneal",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
+    },
+    {
+      "at": "20261221-0901",
+      "spec_id": "p0451_horner_superhub_genesis",
+      "family_id": "horner-peel-superhub-arborescence-genesis",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
+    },
+    {
+      "at": "20261221-0901",
+      "spec_id": "p0764_0451_vertical_superhub_ruin_collapse",
+      "family_id": "vertical-cone-superhub-ruin-collapse",
       "verdict": "KILL",
       "own_gain_delta": 0.0
     }
