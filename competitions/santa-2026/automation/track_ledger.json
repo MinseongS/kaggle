@@ -107,6 +107,20 @@
       "wins": 0,
       "reason": "Layer 3B 빌더가 4대 수술(수직 타깃-클러스터 콘 파괴 + 공동 몫 슈퍼허브 재성장 + 루프 내 기호 {+,-} CSE + 1-op 리머티리얼라이제이션 스케줄러) 동시 구현 과적으로 exit=3 오류(구현 파일 0, 빌드·스모크·A/B 미수행, own_gain_delta=0)로 종료됨. 알고리즘 반증이 아닌 스펙 과적 실패이므로 잔여 1/2 시도는 클램핑 해제 수직 파괴 + 루프 내 {+,-}/허브 붕괴 최소 코어(--ortho-litmus 통과)로 경량 분리해야 함. (실패 1/2)",
       "updated_at": "20261221-0901"
+    },
+    "multiscale-mitm-feedback-genesis": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "Layer 3B 빌더 타임아웃/스키마 오류(exit=3, 생성 파일 0건, 빌드·스모크·A/B 미수행)로 검증 이득 0점(own_gain_delta=0)에 그쳐 KILL 판정(실패 1/2). 더불어 e049 실측에서 비공유 M_2±M_2 분해가 타깃당 4 op가 아닌 5 op를 소모함이 입증되었으므로, 잔여 2/2 시도는 <=450줄 단일 모듈로 경량화하고 단일 36~40b 허브 H가 2~4개 타깃을 1~2 op(H±sm, q*H±sm)로 동시 포획하는 다중타깃 공동 허브 합성을 핵심으로 재설계해야 함.",
+      "updated_at": "20261222-1130"
+    },
+    "deep-hub-mitm-feedback-collapse": {
+      "status": "ACTIVE",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "빌드·검증(무효 0, sched_fail=0, 다계보 로드 및 N_2=500k~1.2M 기수 정렬 M_2 구현)은 정상 완료되었으나 --litmus 직교 계보 단독 게이트에서 scored_0860(133->133, ruin_acc=15) 및 scored_0660(161->161) 단축에 실패해 본 A/B 미실행·이득 0점으로 KILL 판정(실패 1/2). 실측 결과 25~48%(10~14타깃) 파괴 제거 비용(best 2.67~3.17 op/t, alt1 3.67~4.08 op/t) 대비 38~40b 타깃 개별 M_2±M_2 재성장이 중간 공유 부재로 실제 5~6 op/t를 소모해 Horn 붕괴 후에도 +2~+5에 고착되므로, 2/2 시도는 m>=2~4개 타깃 동시 1~2 op 도달 공동 허브 역산 또는 k=2~4 소규모 결합 슬라이스 재합성으로 전환해야 함.",
+      "updated_at": "20261222-1130"
     }
   },
   "refines": {},
@@ -167,6 +181,20 @@
       "at": "20261221-0901",
       "spec_id": "p0764_0451_vertical_superhub_ruin_collapse",
       "family_id": "vertical-cone-superhub-ruin-collapse",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
+    },
+    {
+      "at": "20261222-1130",
+      "spec_id": "p0660_multiscale_mitm_feedback_genesis",
+      "family_id": "multiscale-mitm-feedback-genesis",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0
+    },
+    {
+      "at": "20261222-1130",
+      "spec_id": "p0860_0660_deep_hub_mitm_feedback_collapse",
+      "family_id": "deep-hub-mitm-feedback-collapse",
       "verdict": "KILL",
       "own_gain_delta": 0.0
     }
