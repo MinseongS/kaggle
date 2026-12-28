@@ -1,0 +1,37 @@
+{
+  "slug": "novartis-breastcancer",
+  "type": "tabular",
+  "models": {
+    "architect": "gemini-4-carbon-high",
+    "builder": "gemini-4-neon-high",
+    "judge": "gemini-4-carbon-high"
+  },
+  "timeouts_sec": {
+    "architect": 900,
+    "builder": 1800,
+    "judge": 900
+  },
+  "max_parallel_specs": 1,
+  "max_consecutive_failures_per_family": 2,
+  "max_refines_per_hypothesis": 1,
+  "hooks": {
+    "pre_ops_cmd": "PYTHONPATH=src uv run python scripts/state_snapshot.py",
+    "post_promote_cmd": "",
+    "post_run_cmd": ""
+  },
+  "domain_guidance": "Competition: Novartis Breast Cancer Progression Prediction (Featured, $50k, Medal, Code Competition, deadline 2027-03-18).\n- Metric: Domain-Stratified Harrell's C-index = 0.5 * C(STUDYTYPE == 1) + 0.5 * C(STUDYTYPE == 2). Higher prediction = HIGHER RISK (earlier progression). Always rank-normalize predictions separately within each STUDYTYPE.\n- Critical Domain Shift: train.csv (n=1,146; 606 progressed / 540 censored; landmarked Day>=100) is 100% STUDYTYPE == 2 (Observational Registry). Hidden test.csv contains BOTH STUDYTYPE == 1 (Interventional Clinical Trials) and STUDYTYPE == 2. Thus 50% of final LB is ZERO-SHOT transfer to clinical trials! Public LB is rounded to 2 decimal places (high shake-up risk) -> NEVER chase Public LB over local CV + shift stress tests.\n- Fixed Validation Protocol (NEVER change splits): 15-fold (5-fold x 3-repeat) StratifiedKFold by (PROGRESS, PROGRESSDAY quartile) in src/novartis/cv.py. Baseline champion (v1, 4-model equal rank blend: cox_l2 + xgb_cox + cat_cox + lgb_mart, 427 raw+longitudinal features): CV_reg=0.62933±0.0216, CV_day56=0.62987, CV_no_qsecg=0.63575, CV_composite=0.63078, OOF=0.63283.\n- Mandatory Shift Stress Gate for ALL experiments: compute (1) CV_reg (Day<=99), (2) CV_day56 (validation truncated at Day<=56), (3) CV_no_qsecg (validation with ecg_*/qs1_*/qs2_* masked to NaN), and (4) CV_composite = 0.50*CV_reg + 0.30*CV_day56 + 0.20*CV_no_qsecg. Promote ONLY when CV_composite improves AND CV_reg does not degrade materially.\n- Small-N Anti-Leakage Discipline (n=1,146): fit ALL imputers, scalers, feature selectors, SVD/encodings, martingale residuals, and blend weights STRICTLY inside each training fold. Do NOT use validation-fold early stopping on n=229 val folds. Keep models strongly regularized.\n- High-Leverage Orthogonal Families: (1) feature_pruning_stability (Day-1 diagnostic showed masking noisy ECG/QS boosted tree CV by +0.010! Prune high-dim sparse noise & select stable clinical features), (2) clinical_oncology_fe (disease-free interval / prior therapy timing gaps, visceral/liver metastasis burden interactions, endocrine resistance, longitudinal velocity/deterioration), (3) survival_objectives_alt (XGBoost survival:aft, smooth pairwise C-index ranker, IPCW/martingale ExtraTrees & RandomSurvivalForest, heavily regularized discrete-hazard/Cox MLP), (4) domain_shift_invariance (training-time temporal Day-56 & modality-dropout augmentation so models ignore registry artifacts), (5) ensemble_and_calibration (OOF-regularized rank/logit blending across genuinely orthogonal families).",
+  "builder_notes": "- Manage Python ONLY with `PYTHONPATH=src uv run ...` / `uv add`.\n- Run all benchmarks with `python3 ../../scripts/bench_lock.py PYTHONPATH=src uv run python ...`.\n- Always report all 4 metrics (`CV_reg`, `CV_day56`, `CV_no_qsecg`, `CV_composite`) and pooled `OOF` on the fixed 15-fold CV in `src/novartis/cv.py`.\n- Verify train/test feature parity (including empty subtable resilience) and finite `[0,1]` within-STUDYTYPE predictions.\n- Never touch `data/` or commit `outputs/` or `models/`.",
+  "git_paths": [
+    "competitions/novartis-breastcancer/README.md",
+    "competitions/novartis-breastcancer/DIRECTIVES.md",
+    "competitions/novartis-breastcancer/DAILY.md",
+    "competitions/novartis-breastcancer/HYPOTHESES.md",
+    "competitions/novartis-breastcancer/EXPERIMENTS.md",
+    "competitions/novartis-breastcancer/automation",
+    "competitions/novartis-breastcancer/research",
+    "competitions/novartis-breastcancer/scripts",
+    "competitions/novartis-breastcancer/src",
+    "competitions/novartis-breastcancer/kernels",
+    "insights/inbox/novartis-breastcancer.md"
+  ]
+}

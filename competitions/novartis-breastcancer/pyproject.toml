@@ -1,0 +1,22 @@
+[project]
+name = "comp-novartis-breastcancer"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "catboost>=1.2.10",
+    "kkit",
+    "lifelines>=0.30.3",
+    "lightgbm>=4.7.0",
+    "numpy>=2.4.6",
+    "optuna>=5.1.0",
+    "pandas>=2.3.3",
+    "scikit-learn>=1.9.1",
+    "scipy>=1.17.1",
+    "xgboost>=3.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+kkit = { path = "../../libs/kkit", editable = true }

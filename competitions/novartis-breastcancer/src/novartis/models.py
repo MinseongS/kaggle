@@ -1,0 +1,241 @@
+"""Well-regularized survival model families for novartis-breastcancer (n=1146, shift-aware)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from scipy.optimize import minimize
+import xgboost as xgb
+import lightgbm as lgb
+from catboost import CatBoostRegressor
+
+from novartis.metrics import nelson_aalen_martingale
+
+
+class FoldPreprocessor:
+    """Leak-free fold-internal imputer + quantile winsorizer + standardizer for linear/neural models."""
+
+    def __init__(self, clip_q: tuple[float, float] = (0.005, 0.995), min_non_null: int = 10) -> None:
+        self.clip_q = clip_q
+        self.min_non_null = min_non_null
+        self.keep_idx_: np.ndarray | None = None
+        self.medians_: np.ndarray | None = None
+        self.lo_: np.ndarray | None = None
+        self.hi_: np.ndarray | None = None
+        self.mean_: np.ndarray | None = None
+        self.std_: np.ndarray | None = None
+
+    def fit_transform(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        non_null = np.sum(~np.isnan(X), axis=0)
+        valid = non_null >= self.min_non_null
+        medians = np.zeros(X.shape[1], dtype=np.float64)
+        for j in np.where(valid)[0]:
+            medians[j] = float(np.nanmedian(X[:, j]))
+        X_imp = np.where(np.isnan(X[:, valid]), medians[valid][None, :], X[:, valid])
+        lo = np.quantile(X_imp, self.clip_q[0], axis=0)
+        hi = np.quantile(X_imp, self.clip_q[1], axis=0)
+        X_clip = np.clip(X_imp, lo[None, :], hi[None, :])
+        std = X_clip.std(axis=0)
+        nz = std > 1e-8
+        idx_valid = np.where(valid)[0]
+        self.keep_idx_ = idx_valid[nz]
+        self.medians_ = medians[self.keep_idx_]
+        self.lo_ = lo[nz]
+        self.hi_ = hi[nz]
+        X_final = X_clip[:, nz]
+        self.mean_ = X_final.mean(axis=0)
+        self.std_ = std[nz]
+        return (X_final - self.mean_[None, :]) / self.std_[None, :]
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        assert self.keep_idx_ is not None
+        X = np.asarray(X, dtype=np.float64)[:, self.keep_idx_]
+        X_imp = np.where(np.isnan(X), self.medians_[None, :], X)
+        X_clip = np.clip(X_imp, self.lo_[None, :], self.hi_[None, :])
+        return (X_clip - self.mean_[None, :]) / self.std_[None, :]
+
+
+class PenalizedCoxPH:
+    """Exact Breslow partial likelihood Cox PH with L2 penalty (analytic gradient, L-BFGS-B)."""
+
+    def __init__(self, l2_alpha: float = 0.2, max_iter: int = 300) -> None:
+        self.l2_alpha = float(l2_alpha)
+        self.max_iter = int(max_iter)
+        self.prep_ = FoldPreprocessor()
+        self.coef_: np.ndarray | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "PenalizedCoxPH":
+        Xs = self.prep_.fit_transform(np.asarray(X, dtype=np.float64))
+        T = np.asarray(T, dtype=np.float64)
+        E = np.asarray(E, dtype=np.float64)
+
+        # Sort descending by time so risk set at t_i is prefix up to last index with T == T[i]
+        order = np.argsort(-T, kind="mergesort")
+        Xs = Xs[order]
+        T_s = T[order]
+        E_s = E[order]
+        n = len(T_s)
+        n_events = float(E_s.sum())
+        if n_events <= 0:
+            self.coef_ = np.zeros(Xs.shape[1], dtype=np.float64)
+            return self
+
+        # Identify unique time blocks (descending order)
+        # block_end[k] is the last index (inclusive) of unique time block k
+        is_block_end = np.empty(n, dtype=bool)
+        is_block_end[:-1] = T_s[:-1] != T_s[1:]
+        is_block_end[-1] = True
+        block_ends = np.where(is_block_end)[0]
+        block_starts = np.concatenate(([0], block_ends[:-1] + 1))
+        n_blocks = len(block_ends)
+
+        # Map each sample i -> its block index b_i
+        sample_block = np.empty(n, dtype=np.int64)
+        events_per_block = np.zeros(n_blocks, dtype=np.float64)
+        for b, (s, e) in enumerate(zip(block_starts, block_ends)):
+            sample_block[s : e + 1] = b
+            events_per_block[b] = E_s[s : e + 1].sum()
+
+        alpha = self.l2_alpha
+
+        def nll_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+            eta = np.clip(Xs @ w, -30.0, 30.0)
+            eta_shift = eta - np.max(eta)
+            exp_eta = np.exp(eta_shift)
+            cum_exp = np.cumsum(exp_eta)
+            s0_block = cum_exp[block_ends]  # sum_{T_j >= t_b} exp(eta_shift_j)
+
+            # NLL = -1/n_events * sum_{i: E_i=1} (eta_shift_i - log(s0_block[b_i])) + 0.5*alpha*||w||^2
+            log_s0_block = np.log(np.maximum(s0_block, 1e-300))
+            loss = (
+                -np.sum(E_s * eta_shift) + np.sum(events_per_block * log_s0_block)
+            ) / n_events + 0.5 * alpha * float(np.dot(w, w))
+
+            # dLoss/d_eta_j = (-E_j + exp_eta_j * sum_{b >= b_j} d_b / s0_b) / n_events
+            # Note: blocks are descending in T, so T_b <= T_j corresponds to b >= b_j!
+            inv_s0_d = events_per_block / np.maximum(s0_block, 1e-300)
+            rev_cum = np.cumsum(inv_s0_d[::-1])[::-1]  # sum_{b >= k} d_b / s0_b
+            d_eta = (-E_s + exp_eta * rev_cum[sample_block]) / n_events
+            grad = Xs.T @ d_eta + alpha * w
+            return float(loss), grad
+
+        w0 = np.zeros(Xs.shape[1], dtype=np.float64)
+        res = minimize(
+            nll_and_grad,
+            w0,
+            method="L-BFGS-B",
+            jac=True,
+            options={"maxiter": self.max_iter, "ftol": 1e-10},
+        )
+        self.coef_ = res.x
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.coef_ is not None
+        Xs = self.prep_.transform(np.asarray(X, dtype=np.float64))
+        return Xs @ self.coef_
+
+
+def _encode_cox_label(T: np.ndarray, E: np.ndarray) -> np.ndarray:
+    """XGBoost / CatBoost Cox label: +T for event, -T for right-censored."""
+    T = np.asarray(T, dtype=np.float64)
+    E = np.asarray(E, dtype=np.int64)
+    return np.where(E == 1, T, -T)
+
+
+class XGBCoxModel:
+    def __init__(self, seed: int = 42, **overrides: Any) -> None:
+        self.params = dict(
+            objective="survival:cox",
+            eval_metric="cox-nloglik",
+            tree_method="hist",
+            max_depth=2,
+            min_child_weight=20.0,
+            learning_rate=0.03,
+            n_estimators=220,
+            subsample=0.75,
+            colsample_bytree=0.35,
+            reg_alpha=1.0,
+            reg_lambda=10.0,
+            random_state=seed,
+            n_jobs=4,
+        )
+        self.params.update(overrides)
+        self.model_: xgb.XGBRegressor | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "XGBCoxModel":
+        y = _encode_cox_label(T, E)
+        self.model_ = xgb.XGBRegressor(**self.params)
+        self.model_.fit(X, y, verbose=False)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.model_ is not None
+        return self.model_.predict(X, output_margin=True)
+
+
+class CatBoostCoxModel:
+    def __init__(self, seed: int = 42, **overrides: Any) -> None:
+        self.params = dict(
+            loss_function="Cox",
+            iterations=320,
+            depth=3,
+            learning_rate=0.03,
+            l2_leaf_reg=15.0,
+            subsample=0.75,
+            rsm=0.35,
+            random_strength=2.0,
+            random_seed=seed,
+            verbose=0,
+            allow_writing_files=False,
+            thread_count=4,
+        )
+        self.params.update(overrides)
+        self.model_: CatBoostRegressor | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "CatBoostCoxModel":
+        y = _encode_cox_label(T, E)
+        self.model_ = CatBoostRegressor(**self.params)
+        self.model_.fit(np.asarray(X, dtype=np.float32), y)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.model_ is not None
+        return np.asarray(self.model_.predict(np.asarray(X, dtype=np.float32)), dtype=np.float64)
+
+
+class LGBMartingaleModel:
+    """LightGBM trained on fold-internal Nelson-Aalen martingale residuals (higher = higher risk)."""
+
+    def __init__(self, seed: int = 42, **overrides: Any) -> None:
+        self.params = dict(
+            objective="huber",
+            max_depth=2,
+            num_leaves=4,
+            min_child_samples=35,
+            learning_rate=0.03,
+            n_estimators=200,
+            subsample=0.75,
+            subsample_freq=1,
+            colsample_bytree=0.35,
+            reg_alpha=1.0,
+            reg_lambda=15.0,
+            random_state=seed,
+            n_jobs=4,
+            verbose=-1,
+        )
+        self.params.update(overrides)
+        self.model_: lgb.LGBMRegressor | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "LGBMartingaleModel":
+        m = nelson_aalen_martingale(T, E)
+        self.model_ = lgb.LGBMRegressor(**self.params)
+        self.model_.fit(np.asarray(X, dtype=np.float32), m)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.model_ is not None
+        return np.asarray(self.model_.predict(np.asarray(X, dtype=np.float32)), dtype=np.float64)

@@ -1,0 +1,205 @@
+"""Domain-invariant clinical & longitudinal feature engineering for Novartis Breast Cancer.
+
+Design principles:
+  1. Zero-shot transfer to STUDYTYPE=1 (Clinical Trials): avoid fragile visit-count/missingness
+     artifacts by default; extract physiological levels, trajectories, and clinical history.
+  2. Supports `max_day` cutoff (default 99; set 56 for distribution-shift stress tests!).
+  3. Clean missing-code handling (e.g., HISTGRAD == 99 -> NaN; ETHNIC 97/98 -> special).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+
+def _agg_longitudinal_var(
+    df: pd.DataFrame,
+    day_col: str,
+    val_col: str,
+    prefix: str,
+    all_ids: pd.Index,
+    include_slope: bool = True,
+) -> pd.DataFrame:
+    sub = df[["USUBJID", day_col, val_col]].dropna(subset=[val_col]).copy()
+    sub = sub.sort_values(["USUBJID", day_col])
+    cols = [f"{prefix}_{s}" for s in ("first", "last", "mean", "max", "min", "delta")]
+    if include_slope:
+        cols.append(f"{prefix}_slope30")
+    if sub.empty:
+        return pd.DataFrame(np.nan, index=all_ids, columns=cols)
+
+    g = sub.groupby("USUBJID", sort=False)
+    first_v = g[val_col].first()
+    last_v = g[val_col].last()
+    first_d = g[day_col].first()
+    last_d = g[day_col].last()
+    mean_v = g[val_col].mean()
+    max_v = g[val_col].max()
+    min_v = g[val_col].min()
+
+    out = pd.DataFrame(index=all_ids)
+    out[f"{prefix}_first"] = first_v.reindex(all_ids)
+    out[f"{prefix}_last"] = last_v.reindex(all_ids)
+    out[f"{prefix}_mean"] = mean_v.reindex(all_ids)
+    out[f"{prefix}_max"] = max_v.reindex(all_ids)
+    out[f"{prefix}_min"] = min_v.reindex(all_ids)
+    out[f"{prefix}_delta"] = (last_v - first_v).reindex(all_ids)
+    if include_slope:
+        dt = (last_d - first_d).replace(0, np.nan)
+        out[f"{prefix}_slope30"] = ((last_v - first_v) / dt * 30.0).reindex(all_ids)
+    return out
+
+
+def build_features(
+    data_dir: str | Path,
+    split: str = "train",
+    max_day: float = 99.0,
+    include_sparse_codes: bool = True,
+) -> pd.DataFrame:
+    """Build patient-level feature matrix indexed by USUBJID for `split` ('train' or 'test')."""
+    data_dir = Path(data_dir)
+    main = pd.read_csv(data_dir / f"{split}.csv").set_index("USUBJID")
+    sub_dir = data_dir / split
+    ids = main.index
+
+    # 1. Core clinical & baseline table (drop targets and constant STUDYTYPE)
+    drop_cols = [c for c in ("PROGRESS", "PROGRESSDAY", "STUDYTYPE") if c in main.columns]
+    X = main.drop(columns=drop_cols).copy()
+
+    # Clean known special missing codes
+    if "HISTGRAD" in X.columns:
+        X["HISTGRAD"] = X["HISTGRAD"].replace(99.0, np.nan)
+    if "ETHNIC" in X.columns:
+        X["ETHNIC_is_known"] = (~X["ETHNIC"].isin([97, 98])).astype(np.float32)
+
+    # Disease-free interval / time since initial diagnosis (STAGEINITDAY <= 0)
+    if "STAGEINITDAY" in X.columns:
+        dfi = (-X["STAGEINITDAY"]).clip(lower=0.0)
+        X["dfi_days"] = dfi
+        X["dfi_log1p"] = np.log1p(dfi)
+        X["de_novo_meta"] = ((X["STAGEINIT"] == 8.0) | (dfi <= 90.0)).astype(np.float32)
+
+    # Metastatic burden & receptor profile
+    meta_cols = [f"METALOC{i}" for i in range(1, 7) if f"METALOC{i}" in X.columns]
+    if meta_cols:
+        X["meta_site_count"] = X[meta_cols].fillna(0).sum(axis=1)
+        X["multi_meta"] = (X["meta_site_count"] >= 2).astype(np.float32)
+    rec_cols = [f"RECSTATUS{i}" for i in range(1, 4) if f"RECSTATUS{i}" in X.columns]
+    if rec_cols:
+        X["rec_pos_count"] = X[rec_cols].fillna(0).sum(axis=1)
+
+    # Therapy & safety intensity
+    th_cols = [f"THERAPY{i}" for i in range(1, 6) if f"THERAPY{i}" in X.columns]
+    if th_cols:
+        X["therapy_count"] = X[th_cols].fillna(0).sum(axis=1)
+    if "SAECOUNT" in X.columns and "CTCCOUNT" in X.columns:
+        X["tox_total"] = X["SAECOUNT"].fillna(0) + X["CTCCOUNT"].fillna(0)
+        X["has_sae"] = (X["SAECOUNT"].fillna(0) > 0).astype(np.float32)
+        X["has_ctc"] = (X["CTCCOUNT"].fillna(0) > 0).astype(np.float32)
+    if "AEACNRIB" in X.columns:
+        X["aeacnrib_mod"] = X["AEACNRIB"].notna().astype(np.float32)
+        X["aeacnrib_code"] = X["AEACNRIB"].fillna(0.0)
+
+    # Sparse medical/conmed/AE code group counts
+    code_prefixes = ("MHHLG", "MHSOC", "CMATC", "SAEHLG", "SAESOC", "CTCHLG", "CTCSOC")
+    for pfx in code_prefixes:
+        cols = [c for c in X.columns if c.startswith(pfx)]
+        if cols:
+            X[f"{pfx}_sum"] = X[cols].fillna(0).sum(axis=1)
+            X[f"{pfx}_nnz"] = (X[cols].fillna(0) > 0).sum(axis=1)
+    if not include_sparse_codes:
+        sparse_cols = [c for c in X.columns if any(c.startswith(p + "_") for p in code_prefixes)]
+        X = X.drop(columns=sparse_cols)
+
+    parts = [X]
+
+    # 2. ECOG (strongest longitudinal clinical prognostic factor!)
+    ecog = pd.read_csv(sub_dir / "ECOG.csv")
+    ecog = ecog[ecog["ECOGDAY"] <= max_day].copy()
+    f_ecog = _agg_longitudinal_var(ecog, "ECOGDAY", "ECOG", "ecog", ids, include_slope=True)
+    if not f_ecog.empty:
+        f_ecog["ecog_worsened"] = (f_ecog["ecog_delta"] > 0).astype(np.float32)
+        f_ecog["ecog_improved"] = (f_ecog["ecog_delta"] < 0).astype(np.float32)
+        f_ecog["ecog_ge1_last"] = (f_ecog["ecog_last"] >= 1).astype(np.float32)
+        f_ecog["ecog_ge2_max"] = (f_ecog["ecog_max"] >= 2).astype(np.float32)
+        # Early (<=14d) vs Late (>=45d) ECOG contrast
+        early = ecog[ecog["ECOGDAY"] <= 14].groupby("USUBJID")["ECOG"].mean().reindex(ids)
+        late = ecog[ecog["ECOGDAY"] >= 45].groupby("USUBJID")["ECOG"].mean().reindex(ids)
+        f_ecog["ecog_early_mean"] = early
+        f_ecog["ecog_late_mean"] = late
+        f_ecog["ecog_late_minus_early"] = late - early
+        parts.append(f_ecog)
+
+    # 3. Vital Signs (VS): Weight loss / BMI / HR / BP trajectory
+    vs = pd.read_csv(sub_dir / "VS.csv")
+    vs = vs[vs["VSTESTDAY"] <= max_day].copy()
+    for col, nm in [("WEIGHT", "wt"), ("HRTRATE", "hr"), ("SYSBP", "sbp"), ("DIABP", "dbp")]:
+        if col in vs.columns:
+            parts.append(_agg_longitudinal_var(vs, "VSTESTDAY", col, f"vs_{nm}", ids, include_slope=True))
+    # BMI & Relative weight change (cachexia signal!)
+    wt_f = vs[["USUBJID", "VSTESTDAY", "WEIGHT"]].dropna().sort_values(["USUBJID", "VSTESTDAY"])
+    ht_m = vs.groupby("USUBJID")["HEIGHT"].median().reindex(ids)
+    vs_extra = pd.DataFrame(index=ids)
+    vs_extra["vs_height_med"] = ht_m
+    if not wt_f.empty:
+        w0 = wt_f.groupby("USUBJID")["WEIGHT"].first().reindex(ids)
+        w1 = wt_f.groupby("USUBJID")["WEIGHT"].last().reindex(ids)
+        vs_extra["vs_wt_pct_chg"] = (w1 - w0) / w0.replace(0, np.nan)
+        vs_extra["vs_wt_loss_5pct"] = (vs_extra["vs_wt_pct_chg"] <= -0.05).astype(np.float32)
+        vs_extra["vs_bmi_first"] = w0 / ((ht_m / 100.0) ** 2).replace(0, np.nan)
+        vs_extra["vs_bmi_last"] = w1 / ((ht_m / 100.0) ** 2).replace(0, np.nan)
+    if "SYSBP" in vs.columns and "DIABP" in vs.columns:
+        vs["PP"] = vs["SYSBP"] - vs["DIABP"]
+        vs_extra["vs_pp_mean"] = vs.groupby("USUBJID")["PP"].mean().reindex(ids)
+    parts.append(vs_extra)
+
+    # 4. ECG: QTcF prolongation (ribociclib cardiotoxicity) & HR
+    ecg = pd.read_csv(sub_dir / "ECG.csv")
+    ecg = ecg[ecg["ECGDAY"] <= max_day].copy()
+    for col, nm in [("QTCFTIME", "qtcf"), ("EGHEARTRAT", "eghr"), ("QTINTERV", "qt")]:
+        if col in ecg.columns:
+            parts.append(_agg_longitudinal_var(ecg, "ECGDAY", col, f"ecg_{nm}", ids, include_slope=False))
+
+    # 5. Quality of Life Questionnaires (QS1, QS2)
+    qs1 = pd.read_csv(sub_dir / "QS1.csv")
+    qs1 = qs1[qs1["QSDAY"] <= max_day].copy()
+    for col in ("SCORE1", "SCORE2", "SCORE3"):
+        if col in qs1.columns:
+            parts.append(_agg_longitudinal_var(qs1, "QSDAY", col, f"qs1_{col.lower()}", ids, include_slope=False))
+    qs2 = pd.read_csv(sub_dir / "QS2.csv")
+    qs2 = qs2[qs2["QSDAY"] <= max_day].copy()
+    for col in ("SCORE4", "SCORE5"):
+        if col in qs2.columns:
+            parts.append(_agg_longitudinal_var(qs2, "QSDAY", col, f"qs2_{col.lower()}", ids, include_slope=False))
+
+    # 6. Prior therapies (PriorMED, PriorRAD, PriorSUR) — static pre-baseline history (no max_day leak!)
+    pmed = pd.read_csv(sub_dir / "PriorMED.csv")
+    pmed_f = pd.DataFrame(index=ids)
+    pmed_f["pmed_n"] = pmed.groupby("USUBJID").size().reindex(ids).fillna(0.0)
+    pmed_f["pmed_n_uniq_drug"] = pmed.groupby("USUBJID")["PTMEDNAM"].nunique().reindex(ids).fillna(0.0)
+    pmed_f["pmed_last_end_day"] = pmed.groupby("USUBJID")["PTMEDENDDAY"].max().reindex(ids)
+    pmed_f["pmed_first_start_day"] = pmed.groupby("USUBJID")["PTMEDSTARTDAY"].min().reindex(ids)
+    pmed_f["pmed_dur_max"] = (pmed["PTMEDENDDAY"] - pmed["PTMEDSTARTDAY"]).groupby(pmed["USUBJID"]).max().reindex(ids)
+    pmed_f["pmed_reas_prog"] = (pmed["PTMEDREAS"] == 1.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0)
+    pmed_f["pmed_set_max"] = pmed.groupby("USUBJID")["PTMEDSET"].max().reindex(ids)
+    parts.append(pmed_f)
+
+    prad = pd.read_csv(sub_dir / "PriorRAD.csv")
+    prad_f = pd.DataFrame(index=ids)
+    prad_f["prad_n"] = prad.groupby("USUBJID").size().reindex(ids).fillna(0.0)
+    prad_f["prad_last_end_day"] = prad.groupby("USUBJID")["RADIOENDDAY"].max().reindex(ids)
+    prad_f["prad_set_max"] = prad.groupby("USUBJID")["RADIOSET"].max().reindex(ids)
+    parts.append(prad_f)
+
+    psur = pd.read_csv(sub_dir / "PriorSUR.csv")
+    psur_f = pd.DataFrame(index=ids)
+    psur_f["psur_n"] = psur.groupby("USUBJID").size().reindex(ids).fillna(0.0)
+    psur_f["psur_last_day"] = psur.groupby("USUBJID")["SURGERYDAY"].max().reindex(ids)
+    psur_f["psur_residis_max"] = psur.groupby("USUBJID")["SURGERYRESIDIS"].max().reindex(ids)
+    parts.append(psur_f)
+
+    out = pd.concat(parts, axis=1)
+    # Replace inf with nan
+    out = out.replace([np.inf, -np.inf], np.nan)
+    return out
