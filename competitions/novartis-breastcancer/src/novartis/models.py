@@ -7,6 +7,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
+from scipy.stats import norm, rankdata
+from sklearn.ensemble import ExtraTreesRegressor
 import xgboost as xgb
 import lightgbm as lgb
 from catboost import CatBoostRegressor
@@ -239,3 +241,154 @@ class LGBMartingaleModel:
     def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
         assert self.model_ is not None
         return np.asarray(self.model_.predict(np.asarray(X, dtype=np.float32)), dtype=np.float64)
+
+
+class RankGaussPreprocessor(FoldPreprocessor):
+    """Fold-internal rank-normal (RankGauss) transform on top of median/winsorized features."""
+
+    def fit_transform(self, X: np.ndarray) -> np.ndarray:
+        Xs = super().fit_transform(X)
+        n, p = Xs.shape
+        self.sorted_cols_ = [np.sort(Xs[:, j]) for j in range(p)]
+        out = np.empty_like(Xs)
+        for j in range(p):
+            r = (rankdata(Xs[:, j], method="average") - 0.5) / n
+            out[:, j] = norm.ppf(np.clip(r, 1e-4, 1.0 - 1e-4))
+        return out
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        Xs = super().transform(X)
+        n = len(self.sorted_cols_[0])
+        out = np.empty_like(Xs)
+        for j, sc in enumerate(self.sorted_cols_):
+            pos_l = np.searchsorted(sc, Xs[:, j], side="left")
+            pos_r = np.searchsorted(sc, Xs[:, j], side="right")
+            r = (0.5 * (pos_l + pos_r) + 0.5) / (n + 1.0)
+            out[:, j] = norm.ppf(np.clip(r, 1e-4, 1.0 - 1e-4))
+        return out
+
+
+class PenalizedCoxRG(PenalizedCoxPH):
+    """Exact Breslow L2 Cox PH operating on fold-internal RankGauss-transformed features."""
+
+    def __init__(self, l2_alpha: float = 1.0, max_iter: int = 300) -> None:
+        super().__init__(l2_alpha=l2_alpha, max_iter=max_iter)
+        self.prep_ = RankGaussPreprocessor()
+
+
+class PairwiseCIndexRanker:
+    """Direct smooth logistic Harrell's C-index surrogate + L2 penalty (no PH assumption)."""
+
+    def __init__(self, l2_alpha: float = 0.5, max_iter: int = 250, rank_gauss: bool = False) -> None:
+        self.l2_alpha = float(l2_alpha)
+        self.max_iter = int(max_iter)
+        self.prep_: FoldPreprocessor = RankGaussPreprocessor() if rank_gauss else FoldPreprocessor()
+        self.coef_: np.ndarray | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "PairwiseCIndexRanker":
+        Xs = self.prep_.fit_transform(np.asarray(X, dtype=np.float64))
+        T = np.asarray(T, dtype=np.float64)
+        E = np.asarray(E, dtype=np.int8)
+        ev = np.where(E == 1)[0]
+        comp = (T[None, :] > T[ev, None]) | ((T[None, :] == T[ev, None]) & (E[None, :] == 0))
+        ii, jj = np.where(comp)
+        src = ev[ii]
+        dst = jj
+        n_pairs = float(len(src))
+        if n_pairs <= 0:
+            self.coef_ = np.zeros(Xs.shape[1], dtype=np.float64)
+            return self
+        alpha = self.l2_alpha
+
+        def loss_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+            eta = Xs @ w
+            diff = np.clip(eta[src] - eta[dst], -30.0, 30.0)
+            loss = float(np.logaddexp(0.0, -diff).mean()) + 0.5 * alpha * float(np.dot(w, w))
+            sig = -1.0 / (1.0 + np.exp(diff)) / n_pairs
+            d_eta = np.zeros(len(T), dtype=np.float64)
+            np.add.at(d_eta, src, sig)
+            np.add.at(d_eta, dst, -sig)
+            return loss, Xs.T @ d_eta + alpha * w
+
+        res = minimize(
+            loss_and_grad,
+            np.zeros(Xs.shape[1], dtype=np.float64),
+            method="L-BFGS-B",
+            jac=True,
+            options={"maxiter": self.max_iter, "ftol": 1e-10},
+        )
+        self.coef_ = res.x
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.coef_ is not None
+        return self.prep_.transform(np.asarray(X, dtype=np.float64)) @ self.coef_
+
+
+class XGBAFTModel:
+    """XGBoost Accelerated Failure Time (parametric log-normal/logistic survival)."""
+
+    def __init__(self, seed: int = 42, dist: str = "normal", scale: float = 1.2, num_boost_round: int = 220) -> None:
+        self.seed = seed
+        self.dist = dist
+        self.scale = scale
+        self.num_boost_round = num_boost_round
+        self.bst_: xgb.Booster | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "XGBAFTModel":
+        dtrain = xgb.DMatrix(np.asarray(X, dtype=np.float32))
+        y_l = np.asarray(T, dtype=np.float32)
+        y_u = np.where(np.asarray(E) == 1, y_l, np.inf).astype(np.float32)
+        dtrain.set_float_info("label_lower_bound", y_l)
+        dtrain.set_float_info("label_upper_bound", y_u)
+        params = dict(
+            objective="survival:aft",
+            eval_metric="aft-nloglik",
+            aft_loss_distribution=self.dist,
+            aft_loss_distribution_scale=self.scale,
+            tree_method="hist",
+            max_depth=2,
+            min_child_weight=20.0,
+            learning_rate=0.03,
+            subsample=0.75,
+            colsample_bytree=0.4,
+            reg_alpha=1.0,
+            reg_lambda=15.0,
+            seed=self.seed,
+            nthread=4,
+        )
+        self.bst_ = xgb.train(params, dtrain, num_boost_round=self.num_boost_round, verbose_eval=False)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.bst_ is not None
+        dmat = xgb.DMatrix(np.asarray(X, dtype=np.float32))
+        # Higher predicted survival time => LOWER risk, so negate!
+        return -np.asarray(self.bst_.predict(dmat), dtype=np.float64)
+
+
+class ExtraTreesMartingale:
+    """Bagged ExtraTrees trained on fold-internal Nelson-Aalen martingale residuals."""
+
+    def __init__(self, seed: int = 42) -> None:
+        self.seed = seed
+        self.prep_ = FoldPreprocessor()
+        self.mdl_: ExtraTreesRegressor | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "ExtraTreesMartingale":
+        Xs = self.prep_.fit_transform(np.asarray(X, dtype=np.float64))
+        m = nelson_aalen_martingale(T, E)
+        self.mdl_ = ExtraTreesRegressor(
+            n_estimators=400,
+            max_depth=5,
+            min_samples_leaf=15,
+            max_features=0.35,
+            random_state=self.seed,
+            n_jobs=4,
+        )
+        self.mdl_.fit(Xs, m)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.mdl_ is not None
+        return np.asarray(self.mdl_.predict(self.prep_.transform(np.asarray(X, dtype=np.float64))), dtype=np.float64)

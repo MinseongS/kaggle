@@ -203,3 +203,163 @@ def build_features(
     # Replace inf with nan
     out = out.replace([np.inf, -np.inf], np.nan)
     return out
+
+
+def build_features_v2(
+    data_dir: str | Path,
+    split: str = "train",
+    max_day: float = 99.0,
+) -> pd.DataFrame:
+    """Champion v2 domain-invariant clinical & compact longitudinal features (p=97).
+
+    Eliminates 263 noisy raw sparse MedDRA/ATC codes and fragile ECG/QS visit artifacts,
+    cleans known missing codes (HISTGRAD=99, ETHNIC=97/98, SURGERYRESIDIS=98/99),
+    engineers oncology timeline / DFI / relapse-velocity / metastatic-pattern features,
+    and keeps only high-SNR compact ECOG (4) + Vital Signs (5) summaries.
+    """
+    data_dir = Path(data_dir)
+    main = pd.read_csv(data_dir / f"{split}.csv").set_index("USUBJID")
+    sub_dir = data_dir / split
+    ids = main.index
+
+    code_pfx = ("MHHLG", "MHSOC", "CMATC", "SAEHLG", "SAESOC", "CTCHLG", "CTCSOC")
+    drop_raw = {"PROGRESS", "PROGRESSDAY", "STUDYTYPE", "THERAPY5"}
+    keep_raw = [
+        c for c in main.columns
+        if c not in drop_raw and not any(c.startswith(p) for p in code_pfx)
+    ]
+    X = main[keep_raw].copy()
+
+    if "HISTGRAD" in X.columns:
+        X["HISTGRAD"] = X["HISTGRAD"].replace(99.0, np.nan)
+    if "ETHNIC" in X.columns:
+        X["ETHNIC_known"] = (~X["ETHNIC"].isin([97, 98])).astype(np.float32)
+        X["ETHNIC"] = X["ETHNIC"].replace([97, 98], np.nan)
+
+    dfi = (-X["STAGEINITDAY"]).clip(lower=0.0)
+    X["dfi_log1p"] = np.log1p(dfi)
+    X["de_novo_meta"] = ((X["STAGEINIT"] == 8.0) | (dfi <= 90.0)).astype(np.float32)
+    X["stage_jump"] = X["STAGEBSL"] - X["STAGEINIT"]
+    X["relapsed_early"] = ((X["STAGEINIT"] < 8.0) & (X["STAGEBSL"] == 8.0)).astype(np.float32)
+
+    meta_cols = [f"METALOC{i}" for i in range(1, 7) if f"METALOC{i}" in X.columns]
+    X["meta_site_count"] = X[meta_cols].fillna(0).sum(axis=1)
+    X["bone_only"] = ((X["METALOC2"] == 1) & (X["meta_site_count"] == 1)).astype(np.float32)
+    X["liver_plus_multi"] = ((X["METALOC4"] == 1) & (X["meta_site_count"] >= 2)).astype(np.float32)
+    X["pr_neg"] = (X["RECSTATUS2"] == 0.0).astype(np.float32)
+    X["tox_total"] = X["SAECOUNT"].fillna(0) + X["CTCCOUNT"].fillna(0)
+    X["aeacnrib_mod"] = X["AEACNRIB"].notna().astype(np.float32)
+    X["aeacnrib_code"] = X["AEACNRIB"].fillna(0.0)
+
+    for pfx in code_pfx:
+        cols = [c for c in main.columns if c.startswith(pfx)]
+        X[f"{pfx}_nnz"] = (main[cols].fillna(0) > 0).sum(axis=1) if cols else 0.0
+
+    parts = [X]
+
+    pmed = pd.read_csv(sub_dir / "PriorMED.csv")
+    if not pmed.empty:
+        pmed = pmed[pmed["PTMEDSTARTDAY"].isna() | (pmed["PTMEDSTARTDAY"] <= max_day)].copy()
+        pmed["end_clip"] = pmed["PTMEDENDDAY"].clip(upper=max_day)
+    else:
+        pmed["end_clip"] = pd.Series(dtype=np.float64)
+    pm = pd.DataFrame(index=ids)
+    pm["pmed_n"] = pmed.groupby("USUBJID").size().reindex(ids).fillna(0.0)
+    pm["pmed_n_uniq"] = pmed.groupby("USUBJID")["PTMEDNAM"].nunique().reindex(ids).fillna(0.0)
+    pm["pmed_has_any"] = (pm["pmed_n"] > 0).astype(np.float32)
+    p_start = pmed.groupby("USUBJID")["PTMEDSTARTDAY"].min().reindex(ids)
+    p_end = pmed.groupby("USUBJID")["end_clip"].max().reindex(ids)
+    pm["pmed_first_start_day"] = p_start
+    pm["pmed_last_end_day"] = p_end
+    pm["pmed_first_start_log"] = np.log1p((-p_start).clip(lower=0.0))
+    pm["pmed_last_end_log"] = np.log1p((-p_end).clip(lower=0.0))
+    dur = (pmed["end_clip"] - pmed["PTMEDSTARTDAY"]).clip(lower=0.0)
+    pm["pmed_dur_max_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).max().reindex(ids))
+    pm["pmed_dur_sum_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).sum().reindex(ids))
+    pm["pmed_reas_prog"] = (pmed["PTMEDREAS"] == 1.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0)
+    pm["pmed_set_max"] = pmed.groupby("USUBJID")["PTMEDSET"].max().reindex(ids)
+    pm["pmed_has_meta_set"] = (pmed["PTMEDSET"] == 3.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_has_neo_set"] = (pmed["PTMEDSET"] == 2.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_bresp_worst"] = pmed.groupby("USUBJID")["PTMEDBRESP"].max().reindex(ids)
+    for dcode in (1, 2, 3, 4, 5):
+        pm[f"pmed_drug_{dcode}"] = (pmed["PTMEDNAM"] == dcode).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_tfi_ratio"] = (-p_end).clip(lower=0.0) / (dfi + 30.0)
+    pm["pmed_relapse_lt1y"] = ((p_end > -365.0) & p_end.notna()).astype(np.float32)
+    parts.append(pm)
+
+    prad = pd.read_csv(sub_dir / "PriorRAD.csv")
+    prad["end_clip"] = prad["RADIOENDDAY"].clip(upper=max_day) if not prad.empty else pd.Series(dtype=np.float64)
+    pr = pd.DataFrame(index=ids)
+    pr["prad_n"] = prad.groupby("USUBJID").size().reindex(ids).fillna(0.0)
+    pr["prad_has_any"] = (pr["prad_n"] > 0).astype(np.float32)
+    r_end = prad.groupby("USUBJID")["end_clip"].max().reindex(ids)
+    r_start = prad.groupby("USUBJID")["RADIOSTARTDAY"].min().reindex(ids)
+    pr["prad_last_end_day"] = r_end
+    pr["prad_last_end_log"] = np.log1p((-r_end).clip(lower=0.0))
+    pr["prad_first_start_log"] = np.log1p((-r_start).clip(lower=0.0))
+    pr["prad_set_max"] = prad.groupby("USUBJID")["RADIOSET"].max().reindex(ids)
+    pr["prad_palliative"] = (prad["RADIOSET"] == 3.0).groupby(prad["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    for loc in (1, 2, 4, 6):
+        pr[f"prad_loc_{loc}"] = (prad["RADIOLOC"] == loc).groupby(prad["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    parts.append(pr)
+
+    psur = pd.read_csv(sub_dir / "PriorSUR.csv")
+    psur["residis_clean"] = psur["SURGERYRESIDIS"].replace([98.0, 99.0], np.nan) if not psur.empty else pd.Series(dtype=np.float64)
+    ps = pd.DataFrame(index=ids)
+    ps["psur_n"] = psur.groupby("USUBJID").size().reindex(ids).fillna(0.0)
+    ps["psur_has_any"] = (ps["psur_n"] > 0).astype(np.float32)
+    s_last = psur.groupby("USUBJID")["SURGERYDAY"].max().reindex(ids)
+    ps["psur_last_day"] = s_last
+    ps["psur_last_log"] = np.log1p((-s_last).clip(lower=0.0))
+    ps["psur_residis_pos"] = psur.groupby("USUBJID")["residis_clean"].max().reindex(ids)
+    parts.append(ps)
+
+    tl = pd.DataFrame(index=ids)
+    any_last = pd.concat([p_end, r_end, s_last], axis=1).max(axis=1)
+    any_first = pd.concat([p_start, r_start, s_last], axis=1).min(axis=1)
+    tl["prior_any_last_day"] = any_last
+    tl["prior_any_last_log"] = np.log1p((-any_last).clip(lower=0.0))
+    tl["prior_any_first_log"] = np.log1p((-any_first).clip(lower=0.0))
+    tl["prior_modalities"] = (pm["pmed_has_any"] + pr["prad_has_any"] + ps["psur_has_any"]).astype(np.float32)
+    tl["prior_gap_from_init_log"] = np.log1p((any_last - X["STAGEINITDAY"]).clip(lower=0.0))
+    parts.append(tl)
+
+    ecog = pd.read_csv(sub_dir / "ECOG.csv")
+    ecog = ecog[ecog["ECOGDAY"] <= max_day].sort_values(["USUBJID", "ECOGDAY"])
+    fe = pd.DataFrame(index=ids)
+    if not ecog.empty:
+        g = ecog.groupby("USUBJID", sort=False)["ECOG"]
+        fe["ecog_mean"] = g.mean().reindex(ids)
+        fe["ecog_max"] = g.max().reindex(ids)
+        fe["ecog_last"] = g.last().reindex(ids)
+        fe["ecog_delta"] = (g.last() - g.first()).reindex(ids)
+    else:
+        for c in ("ecog_mean", "ecog_max", "ecog_last", "ecog_delta"):
+            fe[c] = np.nan
+    parts.append(fe)
+
+    vs = pd.read_csv(sub_dir / "VS.csv")
+    vs = vs[vs["VSTESTDAY"] <= max_day].sort_values(["USUBJID", "VSTESTDAY"])
+    fv = pd.DataFrame(index=ids)
+    if not vs.empty:
+        vs["PP"] = vs["SYSBP"] - vs["DIABP"]
+        fv["vs_pp_mean"] = vs.groupby("USUBJID")["PP"].mean().reindex(ids)
+        fv["vs_sbp_mean"] = vs.groupby("USUBJID")["SYSBP"].mean().reindex(ids)
+        fv["vs_hr_mean"] = vs.groupby("USUBJID")["HRTRATE"].mean().reindex(ids)
+        wt = vs[["USUBJID", "VSTESTDAY", "WEIGHT"]].dropna()
+        ht = vs.groupby("USUBJID")["HEIGHT"].median().reindex(ids)
+        if not wt.empty:
+            w0 = wt.groupby("USUBJID")["WEIGHT"].first().reindex(ids)
+            w1 = wt.groupby("USUBJID")["WEIGHT"].last().reindex(ids)
+            fv["vs_wt_pct_chg"] = (w1 - w0) / w0.replace(0, np.nan)
+            fv["vs_bmi_last"] = w1 / ((ht / 100.0) ** 2).replace(0, np.nan)
+        else:
+            fv["vs_wt_pct_chg"] = np.nan
+            fv["vs_bmi_last"] = np.nan
+    else:
+        for c in ("vs_pp_mean", "vs_sbp_mean", "vs_hr_mean", "vs_wt_pct_chg", "vs_bmi_last"):
+            fv[c] = np.nan
+    parts.append(fv)
+
+    out = pd.concat(parts, axis=1).replace([np.inf, -np.inf], np.nan)
+    return out.astype(np.float32)

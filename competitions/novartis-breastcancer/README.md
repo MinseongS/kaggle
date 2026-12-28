@@ -10,7 +10,7 @@ https://www.kaggle.com/competitions/novartis-breastcancer
 | 제출 형식 | Code Competition (오프라인 노트북, `enable_internet: false`, `/kaggle/working/submission.csv`) |
 | 메달 지급 | 예 ($50,000 Featured, 솔로 참가) |
 | 팀 수 (2026-12-28) | 4,562팀 (Public LB 0.74 = ~15위, 0.78 = ~10위, 0.84 = 1위; 소수점 2자리 반올림) |
-| Best CV (Baseline v1) | `CV_reg=0.62933±0.0216` / `CV_day56=0.62987` / `CV_no_qsecg=0.63575` / `CV_composite=0.63078` (`OOF=0.63283`) |
+| Best CV / LB | **Champion v2**: `CV_reg=0.64852±0.0231` / `CV_day56=0.64883` / `CV_composite=0.64862` (`OOF=0.65059`) / Baseline v1 LB `0.70` (v2 채점 중) |
 
 ## 핵심 구조 & 도메인 시프트
 - `train.csv` (`n=1,146`, 606 진행 / 540 중도절단, Day ≥ 100 랜드마크)는 **100% `STUDYTYPE == 2` (관찰 레지스트리)**.
