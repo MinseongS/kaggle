@@ -60,13 +60,255 @@ class FoldPreprocessor:
         return (X_clip - self.mean_[None, :]) / self.std_[None, :]
 
 
+class ConditionalFoldPreprocessor(FoldPreprocessor):
+    """Observed-only zero-mean standardization (missing -> 0.0) with optional positive spline hinges."""
+
+    def __init__(
+        self,
+        clip_q: tuple[float, float] = (0.005, 0.995),
+        min_non_null: int = 10,
+        binary_std_floor: float = 0.15,
+        add_hinges: bool = False,
+        hinge_min_unique: int = 12,
+        hinge_min_obs: int = 50,
+        hinge_scale: float = 0.5,
+    ) -> None:
+        super().__init__(clip_q=clip_q, min_non_null=min_non_null)
+        self.binary_std_floor = float(binary_std_floor)
+        self.add_hinges = bool(add_hinges)
+        self.hinge_min_unique = int(hinge_min_unique)
+        self.hinge_min_obs = int(hinge_min_obs)
+        self.hinge_scale = float(hinge_scale)
+        self.hinge_specs_: list[tuple[int, float, float]] = []
+
+    def fit_transform(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        X = np.where(np.isfinite(X), X, np.nan)
+        n, p = X.shape
+
+        keep_idx: list[int] = []
+        lo_list: list[float] = []
+        hi_list: list[float] = []
+        mean_list: list[float] = []
+        std_list: list[float] = []
+        z_cols: list[np.ndarray] = []
+        hinge_specs: list[tuple[int, float, float]] = []
+        h_cols: list[np.ndarray] = []
+
+        for j in range(p):
+            col = X[:, j]
+            obs = ~np.isnan(col)
+            n_obs = int(obs.sum())
+            if n_obs < self.min_non_null:
+                continue
+            x_obs = col[obs]
+            lo_j, hi_j = np.quantile(x_obs, self.clip_q)
+            x_clip = np.clip(x_obs, lo_j, hi_j)
+            std_raw = float(x_clip.std())
+            if std_raw <= 1e-8:
+                continue
+            n_uniq = int(len(np.unique(x_clip)))
+            mean_j = float(x_clip.mean())
+            std_j = max(std_raw, self.binary_std_floor) if n_uniq <= 2 else std_raw
+
+            kept_col_idx = len(keep_idx)
+            keep_idx.append(j)
+            lo_list.append(float(lo_j))
+            hi_list.append(float(hi_j))
+            mean_list.append(mean_j)
+            std_list.append(std_j)
+
+            z_obs = (x_clip - mean_j) / std_j
+            z_col = np.zeros(n, dtype=np.float64)
+            z_col[obs] = z_obs
+            z_cols.append(z_col)
+
+            if self.add_hinges and n_uniq >= self.hinge_min_unique and n_obs >= self.hinge_min_obs:
+                h_raw = np.maximum(0.0, z_obs)
+                h_std = float(h_raw.std())
+                if h_std > 1e-6:
+                    h_mean = float(h_raw.mean())
+                    hinge_specs.append((kept_col_idx, h_mean, h_std))
+                    h_col = np.zeros(n, dtype=np.float64)
+                    h_col[obs] = self.hinge_scale * (h_raw - h_mean) / h_std
+                    h_cols.append(h_col)
+
+        self.keep_idx_ = np.asarray(keep_idx, dtype=np.int64)
+        self.lo_ = np.asarray(lo_list, dtype=np.float64)
+        self.hi_ = np.asarray(hi_list, dtype=np.float64)
+        self.mean_ = np.asarray(mean_list, dtype=np.float64)
+        self.std_ = np.asarray(std_list, dtype=np.float64)
+        self.hinge_specs_ = hinge_specs
+
+        if not z_cols:
+            return np.zeros((n, 0), dtype=np.float64)
+        Z = np.column_stack(z_cols)
+        if h_cols:
+            return np.hstack([Z, np.column_stack(h_cols)])
+        return Z
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        assert self.keep_idx_ is not None
+        assert self.lo_ is not None and self.hi_ is not None
+        assert self.mean_ is not None and self.std_ is not None
+        X = np.asarray(X, dtype=np.float64)
+        X = np.where(np.isfinite(X), X, np.nan)
+        n = X.shape[0]
+        if len(self.keep_idx_) == 0:
+            return np.zeros((n, 0), dtype=np.float64)
+
+        Xk = X[:, self.keep_idx_]
+        obs_mat = ~np.isnan(Xk)
+        Z = np.zeros((n, len(self.keep_idx_)), dtype=np.float64)
+        for k in range(len(self.keep_idx_)):
+            obs = obs_mat[:, k]
+            if np.any(obs):
+                Z[obs, k] = (np.clip(Xk[obs, k], self.lo_[k], self.hi_[k]) - self.mean_[k]) / self.std_[k]
+
+        if self.hinge_specs_:
+            H = np.zeros((n, len(self.hinge_specs_)), dtype=np.float64)
+            for hi, (k, h_mean, h_std) in enumerate(self.hinge_specs_):
+                obs = obs_mat[:, k]
+                if np.any(obs):
+                    H[obs, hi] = self.hinge_scale * (np.maximum(0.0, Z[obs, k]) - h_mean) / h_std
+            return np.hstack([Z, H])
+        return Z
+
+
+class ObservedRankGaussPreprocessor(FoldPreprocessor):
+    """Observed-only RankGauss transform avoiding missing-value tie collapse (missing -> 0.0)."""
+
+    def __init__(
+        self,
+        clip_q: tuple[float, float] = (0.005, 0.995),
+        min_non_null: int = 10,
+        binary_std_floor: float = 0.15,
+    ) -> None:
+        super().__init__(clip_q=clip_q, min_non_null=min_non_null)
+        self.binary_std_floor = float(binary_std_floor)
+        self.is_binary_: np.ndarray | None = None
+        self.sorted_obs_: list[np.ndarray | None] = []
+        self.g_mean_: np.ndarray | None = None
+        self.g_std_: np.ndarray | None = None
+
+    def fit_transform(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        X = np.where(np.isfinite(X), X, np.nan)
+        n, p = X.shape
+
+        keep_idx: list[int] = []
+        lo_list: list[float] = []
+        hi_list: list[float] = []
+        is_binary: list[bool] = []
+        mean_list: list[float] = []
+        std_list: list[float] = []
+        sorted_obs: list[np.ndarray | None] = []
+        g_mean_list: list[float] = []
+        g_std_list: list[float] = []
+        cols_out: list[np.ndarray] = []
+
+        for j in range(p):
+            col = X[:, j]
+            obs = ~np.isnan(col)
+            n_obs = int(obs.sum())
+            if n_obs < self.min_non_null:
+                continue
+            x_obs = col[obs]
+            lo_j, hi_j = np.quantile(x_obs, self.clip_q)
+            x_clip = np.clip(x_obs, lo_j, hi_j)
+            std_raw = float(x_clip.std())
+            if std_raw <= 1e-8:
+                continue
+            n_uniq = int(len(np.unique(x_clip)))
+            col_out = np.zeros(n, dtype=np.float64)
+
+            if n_uniq <= 2:
+                mean_j = float(x_clip.mean())
+                std_j = max(std_raw, self.binary_std_floor)
+                col_out[obs] = (x_clip - mean_j) / std_j
+                is_binary.append(True)
+                mean_list.append(mean_j)
+                std_list.append(std_j)
+                sorted_obs.append(None)
+                g_mean_list.append(0.0)
+                g_std_list.append(1.0)
+            else:
+                r = (rankdata(x_clip, method="average") - 0.5) / n_obs
+                g = norm.ppf(np.clip(r, 1e-3, 1.0 - 1e-3))
+                g_mean = float(g.mean())
+                g_std = max(float(g.std()), 1e-6)
+                col_out[obs] = (g - g_mean) / g_std
+                is_binary.append(False)
+                mean_list.append(float(x_clip.mean()))
+                std_list.append(std_raw)
+                sorted_obs.append(np.sort(x_clip))
+                g_mean_list.append(g_mean)
+                g_std_list.append(g_std)
+
+            keep_idx.append(j)
+            lo_list.append(float(lo_j))
+            hi_list.append(float(hi_j))
+            cols_out.append(col_out)
+
+        self.keep_idx_ = np.asarray(keep_idx, dtype=np.int64)
+        self.lo_ = np.asarray(lo_list, dtype=np.float64)
+        self.hi_ = np.asarray(hi_list, dtype=np.float64)
+        self.is_binary_ = np.asarray(is_binary, dtype=bool)
+        self.mean_ = np.asarray(mean_list, dtype=np.float64)
+        self.std_ = np.asarray(std_list, dtype=np.float64)
+        self.sorted_obs_ = sorted_obs
+        self.g_mean_ = np.asarray(g_mean_list, dtype=np.float64)
+        self.g_std_ = np.asarray(g_std_list, dtype=np.float64)
+
+        if not cols_out:
+            return np.zeros((n, 0), dtype=np.float64)
+        return np.column_stack(cols_out)
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        assert self.keep_idx_ is not None
+        assert self.lo_ is not None and self.hi_ is not None
+        assert self.is_binary_ is not None
+        assert self.mean_ is not None and self.std_ is not None
+        assert self.g_mean_ is not None and self.g_std_ is not None
+        X = np.asarray(X, dtype=np.float64)
+        X = np.where(np.isfinite(X), X, np.nan)
+        n = X.shape[0]
+        if len(self.keep_idx_) == 0:
+            return np.zeros((n, 0), dtype=np.float64)
+
+        Xk = X[:, self.keep_idx_]
+        out = np.zeros((n, len(self.keep_idx_)), dtype=np.float64)
+        for k in range(len(self.keep_idx_)):
+            obs = ~np.isnan(Xk[:, k])
+            if not np.any(obs):
+                continue
+            x_c = np.clip(Xk[obs, k], self.lo_[k], self.hi_[k])
+            if self.is_binary_[k]:
+                out[obs, k] = (x_c - self.mean_[k]) / self.std_[k]
+            else:
+                sc = self.sorted_obs_[k]
+                assert sc is not None
+                n_obs = len(sc)
+                pos_l = np.searchsorted(sc, x_c, side="left")
+                pos_r = np.searchsorted(sc, x_c, side="right")
+                r = (0.5 * (pos_l + pos_r) + 0.5) / (n_obs + 1.0)
+                g = norm.ppf(np.clip(r, 1e-3, 1.0 - 1e-3))
+                out[obs, k] = (g - self.g_mean_[k]) / self.g_std_[k]
+        return out
+
+
 class PenalizedCoxPH:
     """Exact Breslow partial likelihood Cox PH with L2 penalty (analytic gradient, L-BFGS-B)."""
 
-    def __init__(self, l2_alpha: float = 0.2, max_iter: int = 300) -> None:
+    def __init__(
+        self,
+        l2_alpha: float = 0.2,
+        max_iter: int = 300,
+        preprocessor: FoldPreprocessor | None = None,
+    ) -> None:
         self.l2_alpha = float(l2_alpha)
         self.max_iter = int(max_iter)
-        self.prep_ = FoldPreprocessor()
+        self.prep_ = preprocessor if preprocessor is not None else FoldPreprocessor()
         self.coef_: np.ndarray | None = None
 
     def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "PenalizedCoxPH":
@@ -279,10 +521,19 @@ class PenalizedCoxRG(PenalizedCoxPH):
 class PairwiseCIndexRanker:
     """Direct smooth logistic Harrell's C-index surrogate + L2 penalty (no PH assumption)."""
 
-    def __init__(self, l2_alpha: float = 0.5, max_iter: int = 250, rank_gauss: bool = False) -> None:
+    def __init__(
+        self,
+        l2_alpha: float = 0.5,
+        max_iter: int = 250,
+        rank_gauss: bool = False,
+        preprocessor: FoldPreprocessor | None = None,
+    ) -> None:
         self.l2_alpha = float(l2_alpha)
         self.max_iter = int(max_iter)
-        self.prep_: FoldPreprocessor = RankGaussPreprocessor() if rank_gauss else FoldPreprocessor()
+        if preprocessor is not None:
+            self.prep_: FoldPreprocessor = preprocessor
+        else:
+            self.prep_ = RankGaussPreprocessor() if rank_gauss else FoldPreprocessor()
         self.coef_: np.ndarray | None = None
 
     def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "PairwiseCIndexRanker":
@@ -370,9 +621,9 @@ class XGBAFTModel:
 class ExtraTreesMartingale:
     """Bagged ExtraTrees trained on fold-internal Nelson-Aalen martingale residuals."""
 
-    def __init__(self, seed: int = 42) -> None:
+    def __init__(self, seed: int = 42, preprocessor: FoldPreprocessor | None = None) -> None:
         self.seed = seed
-        self.prep_ = FoldPreprocessor()
+        self.prep_ = preprocessor if preprocessor is not None else FoldPreprocessor()
         self.mdl_: ExtraTreesRegressor | None = None
 
     def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "ExtraTreesMartingale":

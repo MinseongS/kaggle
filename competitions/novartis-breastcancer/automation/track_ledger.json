@@ -1,6 +1,26 @@
 {
-  "families": {},
-  "refines": {},
+  "families": {
+    "clinical_missing_imputation": {
+      "status": "ACTIVE",
+      "consecutive_failures": 0,
+      "wins": 1,
+      "reason": "",
+      "updated_at": "20261229-0900"
+    }
+  },
+  "refines": {
+    "H006": 1
+  },
   "pending_refines": {},
-  "history": []
+  "history": [
+    {
+      "at": "20261229-0900",
+      "spec_id": "s20261229-h006-cond-prep-v3",
+      "hypothesis_id": "H006",
+      "family_id": "clinical_missing_imputation",
+      "verdict": "REFINE_ONCE",
+      "own_gain_delta": 0.000793,
+      "override_note": ""
+    }
+  ]
 }
