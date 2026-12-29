@@ -262,6 +262,9 @@ def build_features_v2(
         pmed = pmed[pmed["PTMEDSTARTDAY"].isna() | (pmed["PTMEDSTARTDAY"] <= max_day)].copy()
         pmed["end_clip"] = pmed["PTMEDENDDAY"].clip(upper=max_day)
     else:
+        for c in pmed.columns:
+            if c != "USUBJID":
+                pmed[c] = pd.Series(dtype=np.float64)
         pmed["end_clip"] = pd.Series(dtype=np.float64)
     pm = pd.DataFrame(index=ids)
     pm["pmed_n"] = pmed.groupby("USUBJID").size().reindex(ids).fillna(0.0)
@@ -288,7 +291,13 @@ def build_features_v2(
     parts.append(pm)
 
     prad = pd.read_csv(sub_dir / "PriorRAD.csv")
-    prad["end_clip"] = prad["RADIOENDDAY"].clip(upper=max_day) if not prad.empty else pd.Series(dtype=np.float64)
+    if not prad.empty:
+        prad["end_clip"] = prad["RADIOENDDAY"].clip(upper=max_day)
+    else:
+        for c in prad.columns:
+            if c != "USUBJID":
+                prad[c] = pd.Series(dtype=np.float64)
+        prad["end_clip"] = pd.Series(dtype=np.float64)
     pr = pd.DataFrame(index=ids)
     pr["prad_n"] = prad.groupby("USUBJID").size().reindex(ids).fillna(0.0)
     pr["prad_has_any"] = (pr["prad_n"] > 0).astype(np.float32)
@@ -304,7 +313,13 @@ def build_features_v2(
     parts.append(pr)
 
     psur = pd.read_csv(sub_dir / "PriorSUR.csv")
-    psur["residis_clean"] = psur["SURGERYRESIDIS"].replace([98.0, 99.0], np.nan) if not psur.empty else pd.Series(dtype=np.float64)
+    if not psur.empty:
+        psur["residis_clean"] = psur["SURGERYRESIDIS"].replace([98.0, 99.0], np.nan)
+    else:
+        for c in psur.columns:
+            if c != "USUBJID":
+                psur[c] = pd.Series(dtype=np.float64)
+        psur["residis_clean"] = pd.Series(dtype=np.float64)
     ps = pd.DataFrame(index=ids)
     ps["psur_n"] = psur.groupby("USUBJID").size().reindex(ids).fillna(0.0)
     ps["psur_has_any"] = (ps["psur_n"] > 0).astype(np.float32)
@@ -586,9 +601,6 @@ def build_features_v3(
     tl["prior_gap_from_init_log"] = np.log1p((any_last - pd.to_numeric(X["STAGEINITDAY"], errors="coerce")).clip(lower=0.0))
     tl["prior_has_any"] = (tl["prior_modalities"] > 0).astype(np.float32)
     tl["liver_pretreated"] = ((X["METALOC4"] == 1.0) & (pm["pmed_has_any"] > 0.5)).astype(np.float32)
-    tl["luminal_bone_only"] = (
-        (X["RECSTATUS1"] == 1.0) & (X["RECSTATUS2"] == 1.0) & (X["bone_only"] > 0.5)
-    ).astype(np.float32)
     parts.append(tl)
 
     # ECOG (all derived columns strictly prefixed with `ecog_`; NaN preserved when unobserved)

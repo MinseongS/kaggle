@@ -3,9 +3,9 @@
     "clinical_missing_imputation": {
       "status": "ACTIVE",
       "consecutive_failures": 0,
-      "wins": 1,
+      "wins": 2,
       "reason": "",
-      "updated_at": "20261229-0900"
+      "updated_at": "20261229-2100"
     }
   },
   "refines": {
@@ -20,6 +20,15 @@
       "family_id": "clinical_missing_imputation",
       "verdict": "REFINE_ONCE",
       "own_gain_delta": 0.000793,
+      "override_note": ""
+    },
+    {
+      "at": "20261229-2100",
+      "spec_id": "s20261229-h006-r1-split-route",
+      "hypothesis_id": "H006",
+      "family_id": "clinical_missing_imputation",
+      "verdict": "PROMOTE",
+      "own_gain_delta": 0.001532,
       "override_note": ""
     }
   ]
