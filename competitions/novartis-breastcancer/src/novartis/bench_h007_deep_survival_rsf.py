@@ -1,18 +1,20 @@
-"""H007 6-Paradigm Orthogonal Survival Expansion A/B Benchmark:
-Non-Proportional Piecewise-Exponential Neural Hazard (PWE-MLP) +
-SymmetricTree Oblivious CatBoost Cox (CatCoxRegModel) +
-Jackknife KM Pseudo-Risk Survival Forest (PseudoRiskSurvivalForest).
+"""H007-r1 6-Paradigm Orthogonal Survival Expansion 2x2 Factorial A/B Benchmark:
+Non-Proportional Piecewise-Exponential Neural Hazard (PWE-MLP, v3) +
+Jackknife KM Pseudo-Risk Survival Forest (PseudoRiskSurvivalForest, v2)
+with CatBoost removed and XGBoost equal-weight (1/8) restored.
 
-Spec ID: s20261230-h007-ortho-surv-v1
+Spec ID: s20261230-h007-r1-pwe-rsf
 
 Modes:
   - verify : (a) Exact LOO KM jackknife verification (toy + fold-0, max_err < 1e-12 & C-index > 0.70),
              (b) BaggedPWENeuralHazard analytic vs finite-difference gradient check (err < 1e-6),
-             (c) Fold-0 non-collapse, sign sanity (C-index > 0.60), and no catboost_info dir check,
-             (d) Zero-transduction perturbation check (max_diff == 0.0) across all 9 H007 models,
-             (e) Empty-subtable (8 header-only CSVs) dual-view weighted inference finite & [0, 1].
-  - smoke  : Repeat-0 (5-fold) fast smoke gate comparing control_v2, control_h006_r1, and H007_ortho_6paradigm.
-  - full   : Full 15-fold (5x3) CV across 6 arms with shared model memoization + 10x10 OOF rank correlation.
+             (c) Fold-0 non-collapse (std > 1e-3) & calibrated sign sanity (C_tr > 0.65, C_va > 0.58)
+                 for mlp_pwe & rsf_pseudo,
+             (d) Zero-transduction perturbation check (max_diff == 0.0) across all 8 H007_r1_pwe_rsf models,
+             (e) Empty-subtable (8 header-only CSVs) dual-view 8-model equal-weighted inference finite & [0, 1].
+  - smoke  : Repeat-0 (5-fold) fast smoke gate comparing all 5 arms (2x2 factorial + control_v2).
+  - full   : Full 15-fold (5x3) CV across all 5 arms with shared model memoization (14 unique models)
+             + 2x2 factorial ablation + 9x9 OOF rank correlation.
 """
 from __future__ import annotations
 
@@ -36,7 +38,6 @@ from novartis.features import build_features_v2, build_features_v3
 from novartis.metrics import harrell_cindex, rank_within_studytype
 from novartis.models import (
     BaggedPWENeuralHazard,
-    CatCoxRegModel,
     ConditionalFoldPreprocessor,
     ExtraTreesMartingale,
     ObservedRankGaussPreprocessor,
@@ -50,7 +51,7 @@ from novartis.models import (
 )
 from novartis.train_baseline import evaluate_model_family, mask_cols_by_prefix
 
-SPEC_ID = "s20261230-h007-ortho-surv-v1"
+SPEC_ID = "s20261230-h007-r1-pwe-rsf"
 CONTROL_V2_REP0_COMP_REF = 0.648308961221
 CONTROL_V2_FULL_COMP_REF = 0.6486153976072776
 CONTROL_H006_R1_FULL_COMP_REF = 0.65015
@@ -96,21 +97,6 @@ def _specs_diag_add_mlp_pwe():
     ]
 
 
-def _specs_diag_cat_dedup_xgb():
-    w = 1.0 / 7.0
-    wh = 1.0 / 14.0
-    return [
-        ("cox_z",   "v3", "cond_no_hinge", w,  lambda seed: PenalizedCoxPH(l2_alpha=1.0, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
-        ("cox_rg",  "v3", "obs_rg",        w,  lambda seed: PenalizedCoxPH(l2_alpha=1.0, preprocessor=ObservedRankGaussPreprocessor())),
-        ("pair_z",  "v3", "cond_no_hinge", w,  lambda seed: PairwiseCIndexRanker(l2_alpha=0.5, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
-        ("pair_rg", "v3", "obs_rg",        w,  lambda seed: PairwiseCIndexRanker(l2_alpha=1.0, preprocessor=ObservedRankGaussPreprocessor())),
-        ("cat_cox", "v2", "native",        w,  lambda seed: CatCoxRegModel(seed=seed)),
-        ("xgb_cox", "v2", "native",        wh, lambda seed: XGBCoxModel(seed=seed)),
-        ("xgb_aft", "v2", "native",        wh, lambda seed: XGBAFTModel(seed=seed, dist="normal")),
-        ("et_mart", "v2", "cond_no_hinge", w,  lambda seed: ExtraTreesMartingale(seed=seed, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
-    ]
-
-
 def _specs_diag_swap_rsf_pseudo():
     w = 1.0 / 7.0
     return [
@@ -124,17 +110,17 @@ def _specs_diag_swap_rsf_pseudo():
     ]
 
 
-def _specs_h007_ortho_6paradigm():
+def _specs_h007_r1_pwe_rsf():
+    w = 0.125
     return [
-        ("cox_z",      "v3", "cond_no_hinge", 0.125,  lambda seed: PenalizedCoxPH(l2_alpha=1.0, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
-        ("cox_rg",     "v3", "obs_rg",        0.125,  lambda seed: PenalizedCoxPH(l2_alpha=1.0, preprocessor=ObservedRankGaussPreprocessor())),
-        ("pair_z",     "v3", "cond_no_hinge", 0.125,  lambda seed: PairwiseCIndexRanker(l2_alpha=0.5, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
-        ("pair_rg",    "v3", "obs_rg",        0.125,  lambda seed: PairwiseCIndexRanker(l2_alpha=1.0, preprocessor=ObservedRankGaussPreprocessor())),
-        ("mlp_pwe",    "v3", "obs_rg",        0.125,  lambda seed: BaggedPWENeuralHazard(seed=seed)),
-        ("cat_cox",    "v2", "native",        0.125,  lambda seed: CatCoxRegModel(seed=seed)),
-        ("xgb_cox",    "v2", "native",        0.0625, lambda seed: XGBCoxModel(seed=seed)),
-        ("xgb_aft",    "v2", "native",        0.0625, lambda seed: XGBAFTModel(seed=seed, dist="normal")),
-        ("rsf_pseudo", "v2", "cond_no_hinge", 0.125,  lambda seed: PseudoRiskSurvivalForest(seed=seed)),
+        ("cox_z",      "v3", "cond_no_hinge", w, lambda seed: PenalizedCoxPH(l2_alpha=1.0, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
+        ("cox_rg",     "v3", "obs_rg",        w, lambda seed: PenalizedCoxPH(l2_alpha=1.0, preprocessor=ObservedRankGaussPreprocessor())),
+        ("pair_z",     "v3", "cond_no_hinge", w, lambda seed: PairwiseCIndexRanker(l2_alpha=0.5, preprocessor=ConditionalFoldPreprocessor(add_hinges=False))),
+        ("pair_rg",    "v3", "obs_rg",        w, lambda seed: PairwiseCIndexRanker(l2_alpha=1.0, preprocessor=ObservedRankGaussPreprocessor())),
+        ("mlp_pwe",    "v3", "obs_rg",        w, lambda seed: BaggedPWENeuralHazard(seed=seed)),
+        ("xgb_cox",    "v2", "native",        w, lambda seed: XGBCoxModel(seed=seed)),
+        ("xgb_aft",    "v2", "native",        w, lambda seed: XGBAFTModel(seed=seed, dist="normal")),
+        ("rsf_pseudo", "v2", "cond_no_hinge", w, lambda seed: PseudoRiskSurvivalForest(seed=seed)),
     ]
 
 
@@ -359,8 +345,8 @@ def _explicit_loo_km_pseudo_risk(
     return psi
 
 
-def cmd_verify(data_dir: Path, root: Path) -> int:
-    print(f"=== H007 VERIFY ({SPEC_ID}) ===")
+def cmd_verify(data_dir: Path) -> int:
+    print(f"=== H007-r1 VERIFY ({SPEC_ID}) ===")
     tr_df = pd.read_csv(data_dir / "train.csv")
     te_df = pd.read_csv(data_dir / "test.csv")
     T = tr_df["PROGRESSDAY"].to_numpy(dtype=np.float64)
@@ -444,8 +430,9 @@ def cmd_verify(data_dir: Path, root: Path) -> int:
     assert max_grad_err < 1e-6, f"PWE-MLP analytic gradient check failed: max_err={max_grad_err}"
     print(f"[PASS] (b) BaggedPWENeuralHazard analytic gradient check (5 dirs, eps=1e-6): max_err={max_grad_err:.2e}")
 
-    # (c) & (d) Fit all 9 H007_ortho_6paradigm routed models on fold-0:
-    # Check non-collapse + sign sanity on the 3 new models, no catboost_info dir, and zero-transduction on all 9
+    # (c) & (d) Fit all 8 H007_r1_pwe_rsf routed models on fold-0:
+    # Check non-collapse + calibrated sign sanity (C_tr > 0.65, C_va > 0.58) on mlp_pwe & rsf_pseudo,
+    # and zero-transduction (max_diff == 0.0) on all 8 models
     rng_p = np.random.default_rng(123)
     arrs_va_pert = {}
     for vk in ("v2", "v3"):
@@ -454,9 +441,9 @@ def cmd_verify(data_dir: Path, root: Path) -> int:
         Xp[0, ::3] = np.nan
         arrs_va_pert[vk] = Xp
 
-    new_models_checked: dict[str, tuple[float, float]] = {}
+    new_models_checked: dict[str, tuple[float, float, float]] = {}
     fitted_models: list[tuple[str, str, float, object]] = []
-    for name, view_key, _prep_tag, weight, fn in _specs_h007_ortho_6paradigm():
+    for name, view_key, _prep_tag, weight, fn in _specs_h007_r1_pwe_rsf():
         X_tr = arrs_tr[view_key]
         X_va = arrs_va[view_key]
         X_va_pert = arrs_va_pert[view_key]
@@ -472,34 +459,39 @@ def cmd_verify(data_dir: Path, root: Path) -> int:
                 saved_jobs.append((sub_est, sub_est.n_jobs))
                 sub_est.n_jobs = 1
 
+        p_tr = mdl.predict(X_tr)
         p_orig = mdl.predict(X_va)
         p_pert = mdl.predict(X_va_pert)
 
         for sub_est, orig_j in saved_jobs:
             sub_est.n_jobs = orig_j
 
-        assert np.isfinite(p_orig).all() and np.isfinite(p_pert).all(), f"Non-finite pred in {name}"
+        assert (
+            np.isfinite(p_tr).all() and np.isfinite(p_orig).all() and np.isfinite(p_pert).all()
+        ), f"Non-finite pred in {name}"
         max_diff = float(np.max(np.abs(p_orig[1:] - p_pert[1:])))
         assert max_diff == 0.0, f"Transduction leak detected in {name} ({view_key}): max_diff={max_diff}"
 
-        if name in ("mlp_pwe", "cat_cox", "rsf_pseudo"):
+        if name in ("mlp_pwe", "rsf_pseudo"):
             std_va = float(np.std(p_orig))
+            c_tr = harrell_cindex(T[tr_idx], E[tr_idx], p_tr)
             c_va = harrell_cindex(T[va_idx], E[va_idx], p_orig)
             assert std_va > 1e-3, f"Model {name} collapsed on fold-0: std={std_va}"
-            assert c_va > 0.60, f"Model {name} fold-0 C-index sign/quality failure: C={c_va}"
-            new_models_checked[name] = (std_va, c_va)
+            assert c_tr > 0.65, f"Model {name} fold-0 train C-index sign failure: C_tr={c_tr}"
+            assert c_va > 0.58, f"Model {name} fold-0 val C-index sign/quality failure: C_va={c_va}"
+            new_models_checked[name] = (std_va, c_tr, c_va)
 
         fitted_models.append((name, view_key, weight, mdl))
 
-    assert not (Path.cwd() / "catboost_info").exists(), "Unexpected catboost_info dir created in cwd!"
-    assert not (root / "catboost_info").exists(), "Unexpected catboost_info dir created in project root!"
     print(
-        "[PASS] (c) New 3 models fold-0 sanity & no catboost_info: "
-        + " | ".join(f"{k}: std={v[0]:.4f}, C={v[1]:.5f}" for k, v in new_models_checked.items())
+        "[PASS] (c) New 2 models fold-0 sanity: "
+        + " | ".join(
+            f"{k}: std={v[0]:.4f}, C_tr={v[1]:.5f}, C_va={v[2]:.5f}" for k, v in new_models_checked.items()
+        )
     )
-    print("[PASS] (d) Zero-transduction verified across all 9 H007_ortho_6paradigm models (max_diff == 0.0)")
+    print("[PASS] (d) Zero-transduction verified across all 8 H007_r1_pwe_rsf models (max_diff == 0.0)")
 
-    # (e) Empty-subtable edge-case test (all 8 subtables header-only CSVs) for dual-view 9-model weighted inference
+    # (e) Empty-subtable edge-case test (all 8 subtables header-only CSVs) for dual-view 8-model equal-weighted inference
     subtables = ("ECOG.csv", "VS.csv", "ECG.csv", "QS1.csv", "QS2.csv", "PriorMED.csv", "PriorRAD.csv", "PriorSUR.csv")
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -533,13 +525,13 @@ def cmd_verify(data_dir: Path, root: Path) -> int:
         final_empty = rank_within_studytype(blend_empty, te_df["STUDYTYPE"].to_numpy())
         assert np.isfinite(final_empty).all(), "Non-finite final empty-subtable predictions"
         assert (final_empty >= 0.0).all() and (final_empty <= 1.0).all(), "Empty-subtable predictions outside [0, 1]"
-    print("[PASS] (e) Empty-subtable dual-view (v2+v3) 9-model weighted inference finite and within [0, 1]")
+    print("[PASS] (e) Empty-subtable dual-view (v2+v3) 8-model equal-weighted inference finite and within [0, 1]")
     print("VERIFY_PASS=True")
     return 0
 
 
 def cmd_smoke(data_dir: Path) -> int:
-    print(f"=== H007 SMOKE (rep == 0, 5-fold, {SPEC_ID}) ===")
+    print(f"=== H007-r1 SMOKE (rep == 0, 5-fold, {SPEC_ID}) ===")
     t0 = time.time()
     tr_df = pd.read_csv(data_dir / "train.csv")
     T = tr_df["PROGRESSDAY"].to_numpy(dtype=np.float64)
@@ -549,30 +541,44 @@ def cmd_smoke(data_dir: Path) -> int:
     all_folds = make_survival_folds(tr_df, n_splits=5, n_repeats=3, base_seed=42)
     folds_rep0 = [f for f in all_folds if f[0] == 0]
 
+    arm_configs = [
+        ("control_v2",           _specs_control_v2()),
+        ("control_h006_r1",      _specs_control_h006_r1()),
+        ("diag_add_mlp_pwe",     _specs_diag_add_mlp_pwe()),
+        ("diag_swap_rsf_pseudo", _specs_diag_swap_rsf_pseudo()),
+        ("H007_r1_pwe_rsf",      _specs_h007_r1_pwe_rsf()),
+    ]
     cache: dict[tuple[str, str, str], dict] = {}
-    ctrl_v2 = _run_arm("control_v2", _specs_control_v2(), views, T, E, folds_rep0, cache=cache)
-    ctrl_r1 = _run_arm("control_h006_r1", _specs_control_h006_r1(), views, T, E, folds_rep0, cache=cache)
-    treat = _run_arm("H007_ortho_6paradigm", _specs_h007_ortho_6paradigm(), views, T, E, folds_rep0, cache=cache)
+    arms: dict[str, dict] = {}
+    for arm_name, specs in arm_configs:
+        arms[arm_name] = _run_arm(arm_name, specs, views, T, E, folds_rep0, cache=cache)
+
+    ctrl_v2 = arms["control_v2"]
+    ctrl_r1 = arms["control_h006_r1"]
+    treat = arms["H007_r1_pwe_rsf"]
 
     elapsed = time.time() - t0
     repro_err = abs(ctrl_v2["blend"]["cv_composite"] - CONTROL_V2_REP0_COMP_REF)
 
     mlp_reg = treat["models"]["mlp_pwe"]["cv_reg_mean"]
-    cat_reg = treat["models"]["cat_cox"]["cv_reg_mean"]
     rsf_reg = treat["models"]["rsf_pseudo"]["cv_reg_mean"]
+    et_reg = ctrl_r1["models"]["et_mart"]["cv_reg_mean"]
 
-    for name, arm in (("control_v2", ctrl_v2), ("control_h006_r1", ctrl_r1), ("H007_ortho_6paradigm", treat)):
+    for arm_name, arm in arms.items():
         b = arm["blend"]
         print(
-            f"[{name:20s}] CV_reg={b['cv_reg_mean']:.5f} | CV_d56={b['cv_day56_mean']:.5f} | "
+            f"[{arm_name:20s}] CV_reg={b['cv_reg_mean']:.5f} | CV_d56={b['cv_day56_mean']:.5f} | "
             f"CV_no_qsecg={b['cv_no_qsecg_mean']:.5f} | CV_nolong={b['cv_no_long_mean']:.5f} | "
             f"Comp={b['cv_composite']:.5f} | OOF={b['oof_reg_cindex']:.5f}"
         )
 
-    for mname in ("mlp_pwe", "cat_cox", "rsf_pseudo"):
-        m = treat["models"][mname]
+    for label, m in (
+        ("mlp_pwe", treat["models"]["mlp_pwe"]),
+        ("rsf_pseudo", treat["models"]["rsf_pseudo"]),
+        ("et_mart", ctrl_r1["models"]["et_mart"]),
+    ):
         print(
-            f"    [new:{mname:10s}] ({m['view']},{m['prep']:13s}) CV_reg={m['cv_reg_mean']:.5f} | "
+            f"    [base:{label:10s}] ({m['view']},{m['prep']:13s}) CV_reg={m['cv_reg_mean']:.5f} | "
             f"CV_d56={m['cv_day56_mean']:.5f} | CV_nolong={m['cv_no_long_mean']:.5f} | "
             f"Comp={m['cv_composite']:.5f} | OOF={m['oof_reg_cindex']:.5f} ({m['elapsed_sec']}s)"
         )
@@ -585,25 +591,23 @@ def cmd_smoke(data_dir: Path) -> int:
     )
 
     cond_time = elapsed <= 45.0
-    cond_finite = ctrl_v2["all_finite"] and ctrl_r1["all_finite"] and treat["all_finite"]
+    cond_finite = all(a["all_finite"] for a in arms.values())
     cond_repro = repro_err < 1e-6
     cond_mlp = mlp_reg >= 0.6400
-    cond_cat = cat_reg >= 0.6360
-    cond_rsf = rsf_reg >= 0.6360
-    cond_beat_r1 = treat["blend"]["cv_composite"] >= ctrl_r1["blend"]["cv_composite"]
+    cond_rsf = (rsf_reg >= 0.6360) and (rsf_reg > et_reg)
+    cond_beat_r1 = treat["blend"]["cv_composite"] > ctrl_r1["blend"]["cv_composite"]
 
     smoke_pass = (
         cond_time
         and cond_finite
         and cond_repro
         and cond_mlp
-        and cond_cat
         and cond_rsf
         and cond_beat_r1
     )
     print(
         f"[smoke checks       ] time={cond_time} finite={cond_finite} repro={cond_repro} "
-        f"mlp={cond_mlp}({mlp_reg:.5f}) cat={cond_cat}({cat_reg:.5f}) rsf={cond_rsf}({rsf_reg:.5f}) "
+        f"mlp={cond_mlp}({mlp_reg:.5f}) rsf={cond_rsf}({rsf_reg:.5f}>et:{et_reg:.5f}) "
         f"beat_r1={cond_beat_r1}({delta_vs_r1:+.5f})"
     )
     print(f"SMOKE_PASS={smoke_pass}")
@@ -611,7 +615,7 @@ def cmd_smoke(data_dir: Path) -> int:
 
 
 def cmd_full(data_dir: Path, root: Path) -> int:
-    print(f"=== H007 FULL 15-FOLD BENCHMARK ({SPEC_ID}) ===")
+    print(f"=== H007-r1 FULL 15-FOLD 2x2 FACTORIAL BENCHMARK ({SPEC_ID}) ===")
     t0 = time.time()
     out_dir = root / "outputs" / "h007_deep_survival_rsf"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -629,9 +633,8 @@ def cmd_full(data_dir: Path, root: Path) -> int:
         ("control_v2",           _specs_control_v2()),
         ("control_h006_r1",      _specs_control_h006_r1()),
         ("diag_add_mlp_pwe",     _specs_diag_add_mlp_pwe()),
-        ("diag_cat_dedup_xgb",   _specs_diag_cat_dedup_xgb()),
         ("diag_swap_rsf_pseudo", _specs_diag_swap_rsf_pseudo()),
-        ("H007_ortho_6paradigm", _specs_h007_ortho_6paradigm()),
+        ("H007_r1_pwe_rsf",      _specs_h007_r1_pwe_rsf()),
     ]
 
     cache: dict[tuple[str, str, str], dict] = {}
@@ -639,9 +642,13 @@ def cmd_full(data_dir: Path, root: Path) -> int:
     for arm_name, specs in arm_configs:
         arms[arm_name] = _run_arm(arm_name, specs, views, T, E, folds, cache=cache)
 
+    assert len(cache) == 14, f"Expected 14 unique cached model evals, got {len(cache)}"
+
     ctrl_v2 = arms["control_v2"]
     ctrl_r1 = arms["control_h006_r1"]
-    treat = arms["H007_ortho_6paradigm"]
+    diag_pwe = arms["diag_add_mlp_pwe"]
+    diag_rsf = arms["diag_swap_rsf_pseudo"]
+    treat = arms["H007_r1_pwe_rsf"]
 
     repro_v2_err = abs(ctrl_v2["blend"]["cv_composite"] - CONTROL_V2_FULL_COMP_REF)
     repro_r1_err = abs(ctrl_r1["blend"]["cv_composite"] - CONTROL_H006_R1_FULL_COMP_REF)
@@ -684,21 +691,47 @@ def cmd_full(data_dir: Path, root: Path) -> int:
             "paired_vs_control_v2": delta_v2,
         }
 
-    # Print individual metrics for all 10 unique active base models + 10x10 OOF rank correlation matrix
+    # 2x2 factorial ablation summary
+    comp_r1 = ctrl_r1["blend"]["cv_composite"]
+    comp_pwe = diag_pwe["blend"]["cv_composite"]
+    comp_rsf = diag_rsf["blend"]["cv_composite"]
+    comp_joint = treat["blend"]["cv_composite"]
+    effect_add_mlp_pwe = float(comp_pwe - comp_r1)
+    effect_swap_rsf_pseudo = float(comp_rsf - comp_r1)
+    effect_joint_h007_r1 = float(comp_joint - comp_r1)
+    interaction_synergy = float(effect_joint_h007_r1 - (effect_add_mlp_pwe + effect_swap_rsf_pseudo))
+    beats_both_single_factor_arms = bool(comp_joint > max(comp_pwe, comp_rsf))
+
+    factorial_2x2 = {
+        "effect_add_mlp_pwe": effect_add_mlp_pwe,
+        "effect_swap_rsf_pseudo": effect_swap_rsf_pseudo,
+        "effect_joint_h007_r1": effect_joint_h007_r1,
+        "interaction_synergy": interaction_synergy,
+        "beats_both_single_factor_arms": beats_both_single_factor_arms,
+    }
+    print("\n=== 2x2 FACTORIAL ABLATION SUMMARY ===")
+    print(
+        f"  effect_add_mlp_pwe     = {effect_add_mlp_pwe:+.5f} (Comp={comp_pwe:.5f})\n"
+        f"  effect_swap_rsf_pseudo = {effect_swap_rsf_pseudo:+.5f} (Comp={comp_rsf:.5f})\n"
+        f"  effect_joint_h007_r1   = {effect_joint_h007_r1:+.5f} (Comp={comp_joint:.5f})\n"
+        f"  interaction_synergy    = {interaction_synergy:+.5f}\n"
+        f"  beats_both_single_arms = {beats_both_single_factor_arms}"
+    )
+
+    # Print individual metrics for all 9 unique active base models + 9x9 OOF rank correlation matrix
     base_keys = [
         ("cox_z",      "v3", "cond_no_hinge"),
         ("cox_rg",     "v3", "obs_rg"),
         ("pair_z",     "v3", "cond_no_hinge"),
         ("pair_rg",    "v3", "obs_rg"),
         ("mlp_pwe",    "v3", "obs_rg"),
-        ("cat_cox",    "v2", "native"),
         ("xgb_cox",    "v2", "native"),
         ("xgb_aft",    "v2", "native"),
         ("et_mart",    "v2", "cond_no_hinge"),
         ("rsf_pseudo", "v2", "cond_no_hinge"),
     ]
     base_labels = [f"{m}[{v}]" for m, v, _ in base_keys]
-    print("\n=== 10 UNIQUE ACTIVE BASE MODELS (15-FOLD) ===")
+    print("\n=== 9 UNIQUE ACTIVE BASE MODELS (15-FOLD) ===")
     base_summary: dict[str, dict] = {}
     oof_rank_cols = []
     for (m, v, p), lbl in zip(base_keys, base_labels):
@@ -706,8 +739,9 @@ def cmd_full(data_dir: Path, root: Path) -> int:
         comp_m = 0.50 * r["cv_reg_mean"] + 0.30 * r["cv_day56_mean"] + 0.20 * r["cv_reg_mean"]
         print(
             f"  {lbl:16s} ({p:13s}): CV_reg={r['cv_reg_mean']:.5f}±{r['cv_reg_std']:.4f} | "
-            f"CV_d56={r['cv_day56_mean']:.5f} | CV_nolong={r['cv_no_qsecg_mean']:.5f} | "
-            f"Comp={comp_m:.5f} | OOF={r['oof_reg_cindex']:.5f} ({r['elapsed_sec']}s)"
+            f"CV_d56={r['cv_day56_mean']:.5f} | CV_no_qsecg={r['cv_reg_mean']:.5f} | "
+            f"CV_nolong={r['cv_no_qsecg_mean']:.5f} | Comp={comp_m:.5f} | "
+            f"OOF={r['oof_reg_cindex']:.5f} ({r['elapsed_sec']}s)"
         )
         base_summary[lbl] = {
             "model": m,
@@ -730,18 +764,18 @@ def cmd_full(data_dir: Path, root: Path) -> int:
         base_labels[i]: {base_labels[j]: round(float(corr[i, j]), 4) for j in range(len(base_labels))}
         for i in range(len(base_labels))
     }
-    print("\n=== 10x10 OOF RANK CORRELATION MATRIX ===")
+    print("\n=== 9x9 OOF RANK CORRELATION MATRIX ===")
     header_row = "                " + " ".join(f"{lbl[:10]:>10s}" for lbl in base_labels)
     print(header_row)
     for i, lbl in enumerate(base_labels):
         vals = " ".join(f"{corr[i, j]:10.4f}" for j in range(len(base_labels)))
         print(f"{lbl:16s}{vals}")
 
-    # Save H007_ortho_6paradigm submission CSV with within-STUDYTYPE rank normalization
+    # Save H007_r1_pwe_rsf submission CSV with within-STUDYTYPE rank normalization
     test_pred = rank_within_studytype(treat["test_raw"], te_df["STUDYTYPE"].to_numpy())
-    assert np.isfinite(test_pred).all(), "Non-finite H007_ortho_6paradigm test predictions"
-    assert (test_pred >= 0.0).all() and (test_pred <= 1.0).all(), "H007_ortho_6paradigm test predictions out of [0, 1]"
-    sub_path = out_dir / "h007_ortho_sub.csv"
+    assert np.isfinite(test_pred).all(), "Non-finite H007_r1_pwe_rsf test predictions"
+    assert (test_pred >= 0.0).all() and (test_pred <= 1.0).all(), "H007_r1_pwe_rsf test predictions out of [0, 1]"
+    sub_path = out_dir / "h007_r1_pwe_rsf_sub.csv"
     pd.DataFrame({"USUBJID": te_df["USUBJID"], "prediction": test_pred}).to_csv(sub_path, index=False)
 
     summary = {
@@ -755,8 +789,9 @@ def cmd_full(data_dir: Path, root: Path) -> int:
         "unique_model_evals": len(cache),
         "total_elapsed_sec": round(time.time() - t0, 2),
         "arms": summary_arms,
-        "base_models_10": base_summary,
-        "oof_rank_corr_10x10": corr_dict,
+        "factorial_2x2": factorial_2x2,
+        "base_models_9": base_summary,
+        "oof_rank_corr_9x9": corr_dict,
         "submission_path": str(sub_path),
     }
     metrics_path = out_dir / "metrics.json"
@@ -774,7 +809,7 @@ def main() -> int:
     data_dir = root / "data"
     mode = sys.argv[1]
     if mode == "verify":
-        return cmd_verify(data_dir, root)
+        return cmd_verify(data_dir)
     if mode == "smoke":
         return cmd_smoke(data_dir)
     return cmd_full(data_dir, root)

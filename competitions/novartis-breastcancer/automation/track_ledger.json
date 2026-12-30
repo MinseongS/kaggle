@@ -9,24 +9,17 @@
     },
     "deep_survival_and_rsf": {
       "status": "ACTIVE",
-      "consecutive_failures": 0,
+      "consecutive_failures": 1,
       "wins": 0,
-      "reason": "",
-      "updated_at": "20261230-0900"
+      "reason": "소표본(n=1,146) 생존 데이터에서 강정규화·선형 스킵 PWE 신경망(mlp_pwe[v3])과 17-분위수 잭나이프 KM 의사위험 생존 포레스트(rsf_pseudo[v2])가 기존 선형/쌍대·GBDT와 직교(r<0.85)해 15-fold CV_composite를 +0.00050 이상 끌어올릴 것이라는 핵심 가정이 기각됨: Full 15-fold에서 H007_r1_pwe_rsf는 Comp=0.65004로 control_h006_r1(0.65015) 대비 dComp=-0.00011(t=-0.25, 7/15승, dReg=-0.00015<0, OOF 0.65135<0.65162) 열화했으며, mlp_pwe는 cox_rg와 r=0.9843(xgb_cox 0.8646) 공선 수렴해 추가 이득이 +0.00009(t=+0.26)에 그쳤고 rsf_pseudo는 단독 우위(0.63790>et_mart 0.63698)에도 xgb_aft(r=0.9229)·pair_rg(r=0.8699) 상관 급증으로 교체 시 -0.00006(시너지 -0.00013) 하락을 유발함.",
+      "updated_at": "20261230-2100"
     }
   },
   "refines": {
     "H006": 1,
     "H007": 1
   },
-  "pending_refines": {
-    "H007": {
-      "spec_id": "s20261230-h007-ortho-surv-v1",
-      "family_id": "deep_survival_and_rsf",
-      "note": "1회 정제(하이퍼파라미터 튜닝 금지): (1) 기각된 cat_cox(CatCoxRegModel, 단독 0.62914)를 앙상블에서 완전 제거하고 xgb_cox·xgb_aft 비중 반감을 철회하여, control_h006_r1(7모델)에서 et_mart->rsf_pseudo[v2,cond_no_hinge] 1:1 교체 + mlp_pwe[v3,obs_rg] 추가만 적용한 8모델 등가중(각 1/8: cox_z, cox_rg, pair_z, pair_rg, mlp_pwe[v3] + xgb_cox, xgb_aft, rsf_pseudo[v2])을 주 처리군(H007_r1_pwe_rsf)으로 고정하고 2x2 요인 절제(control_h006_r1, diag_add_mlp_pwe, diag_swap_rsf_pseudo, H007_r1_pwe_rsf)로 Full 15-fold A/B를 실행할 것; (2) verify (c) 부호 정합성 검사는 단일 고난도 Fold-0 검증 C>0.60 대신 훈련 폴드 harrell_cindex(T_tr,E_tr,pred_tr)>0.65 및 Fold-0 검증 C>0.58로 교정하여 오탐 차단을 제거할 것.",
-      "at": "20261230-0900"
-    }
-  },
+  "pending_refines": {},
   "history": [
     {
       "at": "20261229-0900",
@@ -52,6 +45,15 @@
       "hypothesis_id": "H007",
       "family_id": "deep_survival_and_rsf",
       "verdict": "REFINE_ONCE",
+      "own_gain_delta": 0.0,
+      "override_note": ""
+    },
+    {
+      "at": "20261230-2100",
+      "spec_id": "s20261230-h007-r1-pwe-rsf",
+      "hypothesis_id": "H007",
+      "family_id": "deep_survival_and_rsf",
+      "verdict": "KILL",
       "own_gain_delta": 0.0,
       "override_note": ""
     }
