@@ -6,12 +6,27 @@
       "wins": 2,
       "reason": "",
       "updated_at": "20261229-2100"
+    },
+    "deep_survival_and_rsf": {
+      "status": "ACTIVE",
+      "consecutive_failures": 0,
+      "wins": 0,
+      "reason": "",
+      "updated_at": "20261230-0900"
     }
   },
   "refines": {
-    "H006": 1
+    "H006": 1,
+    "H007": 1
   },
-  "pending_refines": {},
+  "pending_refines": {
+    "H007": {
+      "spec_id": "s20261230-h007-ortho-surv-v1",
+      "family_id": "deep_survival_and_rsf",
+      "note": "1회 정제(하이퍼파라미터 튜닝 금지): (1) 기각된 cat_cox(CatCoxRegModel, 단독 0.62914)를 앙상블에서 완전 제거하고 xgb_cox·xgb_aft 비중 반감을 철회하여, control_h006_r1(7모델)에서 et_mart->rsf_pseudo[v2,cond_no_hinge] 1:1 교체 + mlp_pwe[v3,obs_rg] 추가만 적용한 8모델 등가중(각 1/8: cox_z, cox_rg, pair_z, pair_rg, mlp_pwe[v3] + xgb_cox, xgb_aft, rsf_pseudo[v2])을 주 처리군(H007_r1_pwe_rsf)으로 고정하고 2x2 요인 절제(control_h006_r1, diag_add_mlp_pwe, diag_swap_rsf_pseudo, H007_r1_pwe_rsf)로 Full 15-fold A/B를 실행할 것; (2) verify (c) 부호 정합성 검사는 단일 고난도 Fold-0 검증 C>0.60 대신 훈련 폴드 harrell_cindex(T_tr,E_tr,pred_tr)>0.65 및 Fold-0 검증 C>0.58로 교정하여 오탐 차단을 제거할 것.",
+      "at": "20261230-0900"
+    }
+  },
   "history": [
     {
       "at": "20261229-0900",
@@ -29,6 +44,15 @@
       "family_id": "clinical_missing_imputation",
       "verdict": "PROMOTE",
       "own_gain_delta": 0.001532,
+      "override_note": ""
+    },
+    {
+      "at": "20261230-0900",
+      "spec_id": "s20261230-h007-ortho-surv-v1",
+      "hypothesis_id": "H007",
+      "family_id": "deep_survival_and_rsf",
+      "verdict": "REFINE_ONCE",
+      "own_gain_delta": 0.0,
       "override_note": ""
     }
   ]

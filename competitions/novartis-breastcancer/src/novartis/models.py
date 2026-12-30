@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 from scipy.stats import norm, rankdata
-from sklearn.ensemble import ExtraTreesRegressor
+from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
 import xgboost as xgb
 import lightgbm as lgb
 from catboost import CatBoostRegressor
@@ -643,3 +643,387 @@ class ExtraTreesMartingale:
     def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
         assert self.mdl_ is not None
         return np.asarray(self.mdl_.predict(self.prep_.transform(np.asarray(X, dtype=np.float64))), dtype=np.float64)
+
+
+def jackknife_km_pseudo_risk(
+    T: np.ndarray,
+    E: np.ndarray,
+    n_quantiles: int = 17,
+    q_min: float = 0.05,
+    q_max: float = 0.85,
+    clip_range: tuple[float, float] = (-0.5, 1.5),
+) -> np.ndarray:
+    """Vectorized O(n*U) Leave-One-Out Kaplan-Meier multi-horizon pseudo-risk target.
+
+    Returns 1D float64 array `psi` where higher value indicates higher risk (earlier progression).
+    Computed strictly inside a training fold without touching validation/test samples.
+    """
+    T = np.asarray(T, dtype=np.float64)
+    E = (np.asarray(E) == 1).astype(np.int8)
+    n = len(T)
+    if n == 0 or int(E.sum()) == 0:
+        return np.zeros(n, dtype=np.float64)
+
+    t_ev = T[E == 1]
+    taus = np.unique(np.quantile(t_ev, np.linspace(q_min, q_max, n_quantiles)))
+    u = np.unique(t_ev)
+
+    # Full-sample KM at unique event times u (shape: (U,))
+    Y = np.sum(T[:, None] >= u[None, :], axis=0).astype(np.float64)
+    D = np.sum((T[:, None] == u[None, :]) & (E[:, None] == 1), axis=0).astype(np.float64)
+    f = (Y - D) / Y
+    S_full_u = np.cumprod(f)
+
+    # Leave-one-out step factor matrix F_loo (shape: (n, U))
+    # Case A (default): T_i < u_l -> step factor unchanged
+    F_loo = np.broadcast_to(f[None, :], (n, len(u))).copy()
+
+    # Case B: T_i > u_l or (T_i == u_l and E_i == 0) -> Y decreases by 1, D unchanged
+    case_b = (T[:, None] > u[None, :]) | ((T[:, None] == u[None, :]) & (E[:, None] == 0))
+    f_b = (Y - 1.0 - D) / np.maximum(Y - 1.0, 1.0)
+    F_loo = np.where(case_b, f_b[None, :], F_loo)
+
+    # Case C: T_i == u_l and E_i == 1 -> Y decreases by 1, D decreases by 1
+    case_c = (T[:, None] == u[None, :]) & (E[:, None] == 1)
+    f_c = np.where(Y > 1.0, (Y - D) / np.maximum(Y - 1.0, 1.0), 1.0)
+    F_loo = np.where(case_c, f_c[None, :], F_loo)
+
+    S_loo_u = np.cumprod(F_loo, axis=1)
+
+    # Map KM curves to evaluation quantiles taus (shape: (M,))
+    idx = np.searchsorted(u, taus, side="right") - 1
+    idx_safe = np.maximum(idx, 0)
+    S_full_tau = np.where(idx >= 0, S_full_u[idx_safe], 1.0)
+    S_loo_tau = np.where(idx[None, :] >= 0, S_loo_u[:, idx_safe], 1.0)
+
+    # Jackknife pseudo-survival & clipped pseudo-risk
+    theta = float(n) * S_full_tau[None, :] - float(n - 1) * S_loo_tau
+    theta_c = np.clip(theta, clip_range[0], clip_range[1])
+    psi = 1.0 - np.mean(theta_c, axis=1)
+    return np.asarray(psi, dtype=np.float64)
+
+
+class PseudoRiskSurvivalForest:
+    """Bagged RF + ExtraTrees survival forest trained on fold-internal jackknife KM pseudo-risk."""
+
+    def __init__(
+        self,
+        seed: int = 42,
+        preprocessor: FoldPreprocessor | None = None,
+        n_estimators_each: int = 300,
+    ) -> None:
+        self.seed = int(seed)
+        self.prep_ = preprocessor if preprocessor is not None else ConditionalFoldPreprocessor(add_hinges=False)
+        self.n_estimators_each = int(n_estimators_each)
+        self.rf_: RandomForestRegressor | None = None
+        self.et_: ExtraTreesRegressor | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "PseudoRiskSurvivalForest":
+        Xs = self.prep_.fit_transform(np.asarray(X, dtype=np.float64))
+        psi = jackknife_km_pseudo_risk(T, E)
+        self.rf_ = RandomForestRegressor(
+            n_estimators=self.n_estimators_each,
+            max_depth=5,
+            min_samples_leaf=15,
+            max_features=0.35,
+            bootstrap=True,
+            random_state=self.seed,
+            n_jobs=4,
+        )
+        self.et_ = ExtraTreesRegressor(
+            n_estimators=self.n_estimators_each,
+            max_depth=6,
+            min_samples_leaf=12,
+            max_features=0.35,
+            bootstrap=False,
+            random_state=self.seed + 997,
+            n_jobs=4,
+        )
+        self.rf_.fit(Xs, psi)
+        self.et_.fit(Xs, psi)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.rf_ is not None and self.et_ is not None
+        Zt = self.prep_.transform(np.asarray(X, dtype=np.float64))
+        return (
+            0.5 * np.asarray(self.rf_.predict(Zt), dtype=np.float64)
+            + 0.5 * np.asarray(self.et_.predict(Zt), dtype=np.float64)
+        )
+
+
+class CatCoxRegModel:
+    """Regularized SymmetricTree (oblivious) CatBoost Cox proportional hazards model."""
+
+    def __init__(
+        self,
+        seed: int = 42,
+        iterations: int = 350,
+        learning_rate: float = 0.025,
+        depth: int = 3,
+        l2_leaf_reg: float = 20.0,
+        subsample: float = 0.75,
+        rsm: float = 0.50,
+    ) -> None:
+        self.seed = int(seed)
+        self.iterations = int(iterations)
+        self.learning_rate = float(learning_rate)
+        self.depth = int(depth)
+        self.l2_leaf_reg = float(l2_leaf_reg)
+        self.subsample = float(subsample)
+        self.rsm = float(rsm)
+        self.mdl_: CatBoostRegressor | None = None
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "CatCoxRegModel":
+        X_arr = np.asarray(X, dtype=np.float32)
+        t_pos = np.maximum(np.asarray(T, dtype=np.float64), 1e-3)
+        y = np.where(np.asarray(E) == 1, t_pos, -t_pos)
+        self.mdl_ = CatBoostRegressor(
+            loss_function="Cox",
+            iterations=self.iterations,
+            learning_rate=self.learning_rate,
+            depth=self.depth,
+            l2_leaf_reg=self.l2_leaf_reg,
+            grow_policy="SymmetricTree",
+            bootstrap_type="Bernoulli",
+            subsample=self.subsample,
+            rsm=self.rsm,
+            nan_mode="Min",
+            random_seed=self.seed,
+            thread_count=4,
+            allow_writing_files=False,
+            verbose=False,
+        )
+        self.mdl_.fit(X_arr, y)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.mdl_ is not None
+        return np.asarray(self.mdl_.predict(np.asarray(X, dtype=np.float32)), dtype=np.float64)
+
+
+class BaggedPWENeuralHazard:
+    """Subspace-bagged Non-Proportional Piecewise-Exponential Neural Hazard with analytic -RMST scoring."""
+
+    def __init__(
+        self,
+        seed: int = 42,
+        n_bags: int = 5,
+        hidden_dim: int = 16,
+        subspace_frac: float = 0.70,
+        n_intervals: int = 5,
+        l2_w1: float = 0.10,
+        l2_b1: float = 0.02,
+        l2_w0: float = 0.10,
+        l2_delta: float = 0.35,
+        l2_smooth: float = 0.35,
+        max_iter: int = 80,
+        preprocessor: FoldPreprocessor | None = None,
+    ) -> None:
+        self.seed = int(seed)
+        self.n_bags = int(n_bags)
+        self.hidden_dim = int(hidden_dim)
+        self.subspace_frac = float(subspace_frac)
+        self.n_intervals = int(n_intervals)
+        self.l2_w1 = float(l2_w1)
+        self.l2_b1 = float(l2_b1)
+        self.l2_w0 = float(l2_w0)
+        self.l2_delta = float(l2_delta)
+        self.l2_smooth = float(l2_smooth)
+        self.max_iter = int(max_iter)
+        self.prep_ = preprocessor if preprocessor is not None else ObservedRankGaussPreprocessor()
+        self.delta_eval_: np.ndarray | None = None
+        self.members_: list[dict[str, Any]] = []
+
+    @staticmethod
+    def _unpack_params(
+        theta: np.ndarray, d_sub: int, H: int, K: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        i0 = d_sub * H
+        i1 = i0 + H
+        i2 = i1 + H
+        i3 = i2 + H * K
+        W1 = theta[:i0].reshape(d_sub, H)
+        b1 = theta[i0:i1]
+        w0 = theta[i1:i2]
+        Delta = theta[i2:i3].reshape(H, K)
+        alpha = theta[i3 : i3 + K]
+        return W1, b1, w0, Delta, alpha
+
+    def _make_loss_and_grad(
+        self,
+        X_sub: np.ndarray,
+        D_exp: np.ndarray,
+        Y_ev: np.ndarray,
+        n_ev: float,
+        d_sub: int,
+        H: int,
+        K: int,
+    ):
+        l2_w1 = self.l2_w1
+        l2_b1 = self.l2_b1
+        l2_w0 = self.l2_w0
+        l2_delta = self.l2_delta
+        l2_smooth = self.l2_smooth
+        unpack = self._unpack_params
+
+        def loss_and_grad(theta: np.ndarray) -> tuple[float, np.ndarray]:
+            W1, b1, w0, Delta, alpha = unpack(theta, d_sub, H, K)
+            Z = X_sub @ W1 + b1
+            A = np.tanh(Z)
+            W_head = w0[:, None] + Delta
+            raw_log_lam = alpha[None, :] + A @ W_head
+            log_lam = np.clip(raw_log_lam, -15.0, 15.0)
+            lam = np.exp(log_lam)
+
+            nll = float(np.sum(D_exp * lam - Y_ev * log_lam)) / n_ev
+            if K > 1:
+                diff_sm = Delta[:, 1:] - Delta[:, :-1]
+                reg_sm = 0.5 * l2_smooth * float(np.sum(diff_sm * diff_sm))
+            else:
+                diff_sm = None
+                reg_sm = 0.0
+
+            reg = (
+                0.5 * l2_w1 * float(np.sum(W1 * W1))
+                + 0.5 * l2_b1 * float(np.sum(b1 * b1))
+                + 0.5 * l2_w0 * float(np.sum(w0 * w0))
+                + 0.5 * l2_delta * float(np.sum(Delta * Delta))
+                + reg_sm
+            )
+            loss = nll + reg
+
+            in_clip = ((raw_log_lam >= -15.0) & (raw_log_lam <= 15.0)).astype(np.float64)
+            G_eta = ((D_exp * lam - Y_ev) / n_ev) * in_clip
+            g_alpha = G_eta.sum(axis=0)
+            G_head = A.T @ G_eta
+            g_w0 = G_head.sum(axis=1) + l2_w0 * w0
+            g_Delta = G_head + l2_delta * Delta
+            if K > 1 and diff_sm is not None:
+                g_Delta[:, 1:] += l2_smooth * diff_sm
+                g_Delta[:, :-1] -= l2_smooth * diff_sm
+
+            G_A = G_eta @ W_head.T
+            G_Z = G_A * (1.0 - A * A)
+            g_W1 = X_sub.T @ G_Z + l2_w1 * W1
+            g_b1 = G_Z.sum(axis=0) + l2_b1 * b1
+
+            grad = np.concatenate([g_W1.ravel(), g_b1, g_w0, g_Delta.ravel(), g_alpha])
+            return float(loss), grad
+
+        return loss_and_grad
+
+    def _member_risk(self, X_mat: np.ndarray, member: dict[str, Any]) -> np.ndarray:
+        assert self.delta_eval_ is not None
+        sub_idx = member["sub_idx"]
+        W1 = member["W1"]
+        b1 = member["b1"]
+        w0 = member["w0"]
+        Delta = member["Delta"]
+        alpha = member["alpha"]
+
+        log_lam = np.clip(
+            alpha[None, :] + np.tanh(X_mat[:, sub_idx] @ W1 + b1) @ (w0[:, None] + Delta),
+            -15.0,
+            15.0,
+        )
+        lam = np.exp(log_lam)
+        u = self.delta_eval_[None, :] * lam
+        cum_u_prev = np.concatenate(
+            [np.zeros((len(X_mat), 1), dtype=np.float64), np.cumsum(u[:, :-1], axis=1)],
+            axis=1,
+        )
+        S_prev = np.exp(-cum_u_prev)
+        mean_frac = np.where(u > 1e-8, -np.expm1(-u) / np.maximum(u, 1e-8), 1.0 - 0.5 * u)
+        rmst = np.sum(S_prev * self.delta_eval_[None, :] * mean_frac, axis=1)
+        return -rmst
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "BaggedPWENeuralHazard":
+        Xs = self.prep_.fit_transform(np.asarray(X, dtype=np.float64))
+        T = np.asarray(T, dtype=np.float64)
+        E = (np.asarray(E) == 1).astype(np.int8)
+        n, d = Xs.shape
+
+        t_min = float(np.min(T)) - 1.0
+        t_ev = T[E == 1]
+        if len(t_ev) == 0 or d == 0:
+            self.delta_eval_ = np.array([1.0], dtype=np.float64)
+            self.members_ = []
+            return self
+
+        q_cuts = np.linspace(0.0, 1.0, self.n_intervals + 1)[1:-1]
+        cuts = np.unique(np.quantile(t_ev, q_cuts)) if len(q_cuts) > 0 else np.array([], dtype=np.float64)
+        edges = np.concatenate([[t_min], cuts, [np.inf]])
+        K = len(edges) - 1
+
+        t_cap = max(
+            float(np.quantile(t_ev, 0.95)),
+            float(cuts[-1]) + 30.0 if len(cuts) > 0 else t_min + 100.0,
+        )
+        eval_edges = np.concatenate([[t_min], cuts, [t_cap]])
+        self.delta_eval_ = (eval_edges[1:] - eval_edges[:-1]) / 100.0
+
+        D_exp = np.zeros((n, K), dtype=np.float64)
+        Y_ev = np.zeros((n, K), dtype=np.float64)
+        for k in range(K):
+            lo = edges[k]
+            hi = edges[k + 1]
+            D_exp[:, k] = np.maximum(0.0, np.minimum(T, hi) - lo) / 100.0
+            Y_ev[:, k] = ((E == 1) & (T > lo) & (T <= hi)).astype(np.float64)
+
+        n_ev = max(float(np.sum(Y_ev)), 1.0)
+        alpha_init = np.log(
+            np.maximum(Y_ev.sum(axis=0), 0.5) / np.maximum(D_exp.sum(axis=0), 1e-6)
+        )
+
+        H = self.hidden_dim
+        d_sub = max(min(16, d), int(round(self.subspace_frac * d)))
+        d_sub = min(d_sub, d)
+
+        members: list[dict[str, Any]] = []
+        for b in range(self.n_bags):
+            rng = np.random.default_rng(self.seed + 1009 * b)
+            sub_idx = np.sort(rng.choice(d, size=d_sub, replace=False))
+            X_sub = Xs[:, sub_idx]
+
+            W1_0 = rng.normal(0.0, 1.0 / np.sqrt(d_sub), size=(d_sub, H))
+            b1_0 = np.zeros(H, dtype=np.float64)
+            w0_0 = rng.normal(0.0, 0.15 / np.sqrt(H), size=H)
+            Delta_0 = np.zeros((H, K), dtype=np.float64)
+            alpha_0 = alpha_init.copy()
+
+            theta0 = np.concatenate([W1_0.ravel(), b1_0, w0_0, Delta_0.ravel(), alpha_0])
+            loss_and_grad = self._make_loss_and_grad(X_sub, D_exp, Y_ev, n_ev, d_sub, H, K)
+            res = minimize(
+                loss_and_grad,
+                theta0,
+                method="L-BFGS-B",
+                jac=True,
+                options={"maxiter": self.max_iter, "ftol": 1e-9},
+            )
+            W1, b1, w0, Delta, alpha = self._unpack_params(res.x, d_sub, H, K)
+            member: dict[str, Any] = {
+                "sub_idx": sub_idx,
+                "W1": W1,
+                "b1": b1,
+                "w0": w0,
+                "Delta": Delta,
+                "alpha": alpha,
+            }
+            r_tr = self._member_risk(Xs, member)
+            member["mu_tr"] = float(np.mean(r_tr))
+            member["std_tr"] = max(float(np.std(r_tr)), 1e-6)
+            members.append(member)
+
+        self.members_ = members
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        Xt = self.prep_.transform(np.asarray(X, dtype=np.float64))
+        if not self.members_:
+            return np.zeros(len(Xt), dtype=np.float64)
+        preds = [
+            (self._member_risk(Xt, m) - m["mu_tr"]) / m["std_tr"]
+            for m in self.members_
+        ]
+        return np.mean(preds, axis=0).astype(np.float64)
