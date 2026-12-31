@@ -16,11 +16,19 @@
       "locked_at": "20261231-0900"
     },
     "pairwise_concordance_gbdt": {
+      "status": "LOCKED",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "H009(`s20261231-h009-pairwise-gbdt`)에서 해석적 그래디언트·MM 대각 헤시안 상한·단일 행 무누수 검증을 100% 통과했음에도 소표본(`n_tr≈917`) 깊이-2 히스토그램 트리에서 쌍대 C-index 뉴턴 목적함수의 구조적 열위가 입증됨: 내부 `XGB hist`(`0.63822`) 및 `LGB extra_trees`(`0.63625`) 모두 동일 `v3_tree` 뷰의 기존 `xgb_cox`(`0.63883`)·`xgb_aft`(`0.63914`) 대비 열위(결합 단독 `Comp=0.63723 < 0.6380`)이며, `pair_rg[v3]`와 높은 상관(`r=0.8857`)을 유지한 채 8번째 슬롯 편입(선형 4 : 트리 4)으로 `~0.649` 고성능 선형 블록 비중을 희석해 `dComp_5f=-0.00064`, `dD56_5f=-0.00138` 열화를 유발함. 유효 부산물인 `v3_tree(p=101)`는 이미 `features.py`에 보존되어 7-모델 가설에서 재활용 가능하므로, 쌍대 C-index GBDT 패밀리는 추가 탐색 실익이 없어 즉시 은퇴(`LOCKED`) 처리함.",
+      "updated_at": "20261231-2353",
+      "locked_at": "20261231-2353"
+    },
+    "domain_shift_invariance": {
       "status": "ACTIVE",
       "consecutive_failures": 1,
       "wins": 0,
-      "reason": "소표본(n≈917/fold) 깊이-2 히스토그램 부스팅에서 MM 대각 헤시안 기반 우측 중도절단 쌍대 C-index 뉴턴 목적함수(PairwiseCIndexGBDT: XGB hist + LGB extra_trees)가 비선형 직교 순위 신호를 제공해 선형4:트리4 대칭 8-모델 등가중 블렌드의 CV_composite을 개선할 것이라는 가정(실측: 5-fold 단독 Comp=0.63723으로 kill_threshold 0.6380 미달, 내부 XGB 0.63822·LGB 0.63625 모두 기존 xgb_cox/xgb_aft[v3_tree] 대비 열위, 고성능 선형군 비중 희석으로 dComp_5f=-0.00064 및 dD56_5f=-0.00138 열화)",
-      "updated_at": "20261231-0900"
+      "reason": "정준 Day<=99 분포로 적합한 영평균·ObservedRankGauss 전처리기에 조기 절단 뷰(Day<=56/28, 비중 0.31)와 종단 모달리티 드롭아웃 뷰(no_ecog/no_vs/nolong, 비중 0.14)를 사영해 단일 공유 모델을 주변화 학습(mv6)하고 v3_tree를 결합하면 시프트 강건성(CV_day56, CV_nolong)과 블렌드 CV_composite가 동반 상승할 것이라는 가정. Repeat-0 5-fold 실측에서 수학적·무누수 검증(VERIFY_PASS)은 통과했으나 네이티브 NaN 분기 XGBoost 2종만 개선된 반면 0.0 대치 et_mart 급락(Comp -0.00225, NL -0.00202) 및 선형·쌍대 주력 3종(cox_rg, pair_z, pair_rg)의 비무작위 결측 지시자·공변량 왜곡(NL -0.00037~-0.00075)과 다중 뷰 평활화 시너지 상실로 dComp_5f=+0.00002(1/5승), dD56_5f=-0.00081(<-0.00020 FAIL), dNL_5f=-0.00090(<=0 FAIL)을 기록해 SMOKE_FAIL로 기각됨(diag_v3_tree_only 단독도 dComp_5f=+0.00024[2/5승], dD56_5f=-0.00036으로 미달).",
+      "updated_at": "20261231-2353"
     }
   },
   "refines": {
@@ -70,6 +78,15 @@
       "spec_id": "s20261231-h009-pairwise-gbdt",
       "hypothesis_id": "H009",
       "family_id": "pairwise_concordance_gbdt",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0,
+      "override_note": ""
+    },
+    {
+      "at": "20261231-2353",
+      "spec_id": "s20261231-h005-multiview-shift",
+      "hypothesis_id": "H005",
+      "family_id": "domain_shift_invariance",
       "verdict": "KILL",
       "own_gain_delta": 0.0,
       "override_note": ""

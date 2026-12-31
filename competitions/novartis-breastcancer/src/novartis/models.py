@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -1183,3 +1183,411 @@ class PairwiseCIndexGBDT:
         z_xgb = (p_xgb - self.mu_xgb_) / self.sd_xgb_
         z_lgb = (p_lgb - self.mu_lgb_) / self.sd_lgb_
         return (0.5 * z_xgb + 0.5 * z_lgb).astype(np.float64)
+
+
+DEFAULT_VIEW_WEIGHTS: tuple[float, ...] = (0.55, 0.25, 0.06, 0.05, 0.05, 0.04)
+
+
+def make_stratified_view_assignment(
+    n_samples: int,
+    view_weights: Sequence[float],
+    n_rotations: int = 5,
+    seed: int = 42,
+) -> np.ndarray:
+    """Quasi-Monte Carlo stratified cyclic view rotation assignment of shape (n_rotations, n_samples).
+
+    Preserves exactly 1 row per patient in every rotation while guaranteeing balanced view coverage
+    across rotations without duplicate-patient risk-set ties or subsample collapse.
+    """
+    n = int(n_samples)
+    B = int(n_rotations)
+    pi = np.asarray(view_weights, dtype=np.float64)
+    if pi.ndim != 1 or len(pi) == 0 or float(pi.sum()) <= 0.0:
+        raise ValueError("view_weights must be a 1D sequence with positive sum")
+    pi = pi / float(pi.sum())
+    rng = np.random.default_rng(int(seed))
+    perm = rng.permutation(n)
+    u0 = (perm.astype(np.float64) + 0.5) / float(n)
+    cdf = np.cumsum(pi)
+    cdf[-1] = 1.0 + 1e-12
+    view_idx = np.empty((B, n), dtype=np.int64)
+    for b in range(B):
+        u_b = (u0 + float(b) / float(B)) % 1.0
+        view_idx[b] = np.searchsorted(cdf, u_b, side="right")
+    return view_idx
+
+
+class MultiViewPenalizedCoxPH:
+    """Exact Breslow L2 Cox PH marginalized over multiple clinical observation views.
+
+    Fits the fold preprocessor strictly on canonical view X_views[0] (X99_tr) and projects
+    auxiliary views m >= 1 via transform() into the exact same coordinate system. Computes
+    an independent n_tr-patient Breslow partial likelihood per view (no cross-view duplicate ties)
+    and minimizes their convex pi-weighted combination + 0.5 * l2_alpha * ||w||_2^2.
+    """
+
+    def __init__(
+        self,
+        l2_alpha: float = 1.0,
+        view_weights: tuple[float, ...] = DEFAULT_VIEW_WEIGHTS,
+        max_iter: int = 300,
+        preprocessor: FoldPreprocessor | None = None,
+    ) -> None:
+        self.l2_alpha = float(l2_alpha)
+        self.view_weights = tuple(float(w) for w in view_weights)
+        self.max_iter = int(max_iter)
+        self.prep_ = preprocessor if preprocessor is not None else FoldPreprocessor()
+        self.coef_: np.ndarray | None = None
+
+    @staticmethod
+    def _build_loss_and_grad(
+        Z_s: np.ndarray,
+        E_s: np.ndarray,
+        block_ends: np.ndarray,
+        sample_block: np.ndarray,
+        events_per_block: np.ndarray,
+        n_events: float,
+        pi: np.ndarray,
+        alpha: float,
+    ) -> Callable[[np.ndarray], tuple[float, np.ndarray]]:
+        active_m = [m for m in range(Z_s.shape[0]) if pi[m] > 0.0]
+
+        def nll_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+            total_loss = 0.0
+            total_grad = np.zeros_like(w, dtype=np.float64)
+            for m in active_m:
+                Zm = Z_s[m]
+                eta = np.clip(Zm @ w, -30.0, 30.0)
+                eta_shift = eta - np.max(eta)
+                exp_eta = np.exp(eta_shift)
+                cum_exp = np.cumsum(exp_eta)
+                s0_block = cum_exp[block_ends]
+                log_s0_block = np.log(np.maximum(s0_block, 1e-300))
+                loss_m = (
+                    -np.sum(E_s * eta_shift) + np.sum(events_per_block * log_s0_block)
+                ) / n_events
+                inv_s0_d = events_per_block / np.maximum(s0_block, 1e-300)
+                rev_cum = np.cumsum(inv_s0_d[::-1])[::-1]
+                d_eta_m = (-E_s + exp_eta * rev_cum[sample_block]) / n_events
+                wm = float(pi[m])
+                total_loss += wm * float(loss_m)
+                total_grad += wm * (Zm.T @ d_eta_m)
+
+            total_loss += 0.5 * alpha * float(np.dot(w, w))
+            total_grad += alpha * w
+            return float(total_loss), total_grad
+
+        return nll_and_grad
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "MultiViewPenalizedCoxPH":
+        return self.fit_views([X], T, E)
+
+    def fit_views(
+        self,
+        X_views: Sequence[np.ndarray | pd.DataFrame],
+        T: np.ndarray,
+        E: np.ndarray,
+    ) -> "MultiViewPenalizedCoxPH":
+        M = len(X_views)
+        if M == 0:
+            raise ValueError("X_views must be non-empty")
+        pi = np.asarray(self.view_weights[:M], dtype=np.float64)
+        if len(pi) != M or float(pi.sum()) <= 0.0:
+            raise ValueError(f"Invalid view_weights for M={M}: {self.view_weights}")
+        pi = pi / float(pi.sum())
+
+        Z0 = self.prep_.fit_transform(np.asarray(X_views[0], dtype=np.float64))
+        Z_list = [Z0] + [self.prep_.transform(np.asarray(X_views[m], dtype=np.float64)) for m in range(1, M)]
+
+        T = np.asarray(T, dtype=np.float64)
+        E = np.asarray(E, dtype=np.float64)
+        order = np.argsort(-T, kind="mergesort")
+        T_s = T[order]
+        E_s = E[order]
+        Z_s = np.stack([Z[order] for Z in Z_list], axis=0)
+        n = len(T_s)
+        p_kept = Z_s.shape[2]
+        n_events = float(E_s.sum())
+        if n_events <= 0 or p_kept == 0:
+            self.coef_ = np.zeros(p_kept, dtype=np.float64)
+            return self
+
+        is_block_end = np.empty(n, dtype=bool)
+        is_block_end[:-1] = T_s[:-1] != T_s[1:]
+        is_block_end[-1] = True
+        block_ends = np.where(is_block_end)[0]
+        block_starts = np.concatenate(([0], block_ends[:-1] + 1))
+        n_blocks = len(block_ends)
+
+        sample_block = np.empty(n, dtype=np.int64)
+        events_per_block = np.zeros(n_blocks, dtype=np.float64)
+        for b, (s, e) in enumerate(zip(block_starts, block_ends)):
+            sample_block[s : e + 1] = b
+            events_per_block[b] = E_s[s : e + 1].sum()
+
+        nll_and_grad = self._build_loss_and_grad(
+            Z_s=Z_s,
+            E_s=E_s,
+            block_ends=block_ends,
+            sample_block=sample_block,
+            events_per_block=events_per_block,
+            n_events=n_events,
+            pi=pi,
+            alpha=self.l2_alpha,
+        )
+        w0 = np.zeros(p_kept, dtype=np.float64)
+        res = minimize(
+            nll_and_grad,
+            w0,
+            method="L-BFGS-B",
+            jac=True,
+            options={"maxiter": self.max_iter, "ftol": 1e-10},
+        )
+        self.coef_ = res.x
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.coef_ is not None
+        return self.prep_.transform(np.asarray(X, dtype=np.float64)) @ self.coef_
+
+
+class MultiViewPairwiseRanker:
+    """Direct smooth logistic Harrell's C-index ranker marginalized over multiple observation views.
+
+    Fits preprocessor strictly on X_views[0] (X99_tr) and projects auxiliary views via transform().
+    Computes comparable right-censored pairs once from (T, E) and minimizes the convex pi-weighted
+    pairwise logistic loss + 0.5 * l2_alpha * ||w||_2^2.
+    """
+
+    def __init__(
+        self,
+        l2_alpha: float = 0.5,
+        view_weights: tuple[float, ...] = DEFAULT_VIEW_WEIGHTS,
+        max_iter: int = 250,
+        preprocessor: FoldPreprocessor | None = None,
+    ) -> None:
+        self.l2_alpha = float(l2_alpha)
+        self.view_weights = tuple(float(w) for w in view_weights)
+        self.max_iter = int(max_iter)
+        self.prep_ = preprocessor if preprocessor is not None else FoldPreprocessor()
+        self.coef_: np.ndarray | None = None
+
+    @staticmethod
+    def _build_loss_and_grad(
+        Z_views: np.ndarray,
+        src: np.ndarray,
+        dst: np.ndarray,
+        n_samples: int,
+        pi: np.ndarray,
+        alpha: float,
+    ) -> Callable[[np.ndarray], tuple[float, np.ndarray]]:
+        active_m = [m for m in range(Z_views.shape[0]) if pi[m] > 0.0]
+        n_pairs = float(len(src))
+
+        def loss_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+            total_loss = 0.0
+            total_grad = np.zeros_like(w, dtype=np.float64)
+            for m in active_m:
+                Zm = Z_views[m]
+                eta_m = Zm @ w
+                diff_m = np.clip(eta_m[src] - eta_m[dst], -30.0, 30.0)
+                loss_m = float(np.logaddexp(0.0, -diff_m).mean())
+                sig_m = -1.0 / (1.0 + np.exp(diff_m)) / n_pairs
+                d_eta_m = (
+                    np.bincount(src, weights=sig_m, minlength=n_samples)
+                    - np.bincount(dst, weights=sig_m, minlength=n_samples)
+                )
+                wm = float(pi[m])
+                total_loss += wm * loss_m
+                total_grad += wm * (Zm.T @ d_eta_m)
+
+            total_loss += 0.5 * alpha * float(np.dot(w, w))
+            total_grad += alpha * w
+            return float(total_loss), total_grad
+
+        return loss_and_grad
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "MultiViewPairwiseRanker":
+        return self.fit_views([X], T, E)
+
+    def fit_views(
+        self,
+        X_views: Sequence[np.ndarray | pd.DataFrame],
+        T: np.ndarray,
+        E: np.ndarray,
+    ) -> "MultiViewPairwiseRanker":
+        M = len(X_views)
+        if M == 0:
+            raise ValueError("X_views must be non-empty")
+        pi = np.asarray(self.view_weights[:M], dtype=np.float64)
+        if len(pi) != M or float(pi.sum()) <= 0.0:
+            raise ValueError(f"Invalid view_weights for M={M}: {self.view_weights}")
+        pi = pi / float(pi.sum())
+
+        Z0 = self.prep_.fit_transform(np.asarray(X_views[0], dtype=np.float64))
+        Z_views = np.stack(
+            [Z0] + [self.prep_.transform(np.asarray(X_views[m], dtype=np.float64)) for m in range(1, M)],
+            axis=0,
+        )
+        n = len(T)
+        p_kept = Z_views.shape[2]
+        src, dst = comparable_pairs_from_survival(T, E)
+        if len(src) == 0 or p_kept == 0:
+            self.coef_ = np.zeros(p_kept, dtype=np.float64)
+            return self
+
+        loss_and_grad = self._build_loss_and_grad(
+            Z_views=Z_views,
+            src=src,
+            dst=dst,
+            n_samples=n,
+            pi=pi,
+            alpha=self.l2_alpha,
+        )
+        res = minimize(
+            loss_and_grad,
+            np.zeros(p_kept, dtype=np.float64),
+            method="L-BFGS-B",
+            jac=True,
+            options={"maxiter": self.max_iter, "ftol": 1e-10},
+        )
+        self.coef_ = res.x
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.coef_ is not None
+        return self.prep_.transform(np.asarray(X, dtype=np.float64)) @ self.coef_
+
+
+class StratifiedViewTreeEnsemble:
+    """Quasi-Monte Carlo stratified cyclic view-rotation wrapper for tree models (XGBCox, XGBAFT).
+
+    Trains B submodels each on exactly n_tr unique patients (1 row per patient, native NaN preserved)
+    with deterministically rotated clinical views, then averages raw risk predictions.
+    """
+
+    def __init__(
+        self,
+        base_factory: Callable[[int], Any],
+        view_weights: tuple[float, ...] = DEFAULT_VIEW_WEIGHTS,
+        n_rotations: int = 5,
+        seed: int = 42,
+    ) -> None:
+        self.base_factory = base_factory
+        self.view_weights = tuple(float(w) for w in view_weights)
+        self.n_rotations = int(n_rotations)
+        self.seed = int(seed)
+        self.models_: list[Any] = []
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "StratifiedViewTreeEnsemble":
+        return self.fit_views([X], T, E)
+
+    def fit_views(
+        self,
+        X_views: Sequence[np.ndarray | pd.DataFrame],
+        T: np.ndarray,
+        E: np.ndarray,
+    ) -> "StratifiedViewTreeEnsemble":
+        M = len(X_views)
+        if M == 0:
+            raise ValueError("X_views must be non-empty")
+        if M == 1:
+            mdl = self.base_factory(self.seed)
+            mdl.fit(X_views[0], T, E)
+            self.models_ = [mdl]
+            return self
+
+        X_stack = np.stack([np.asarray(Xv) for Xv in X_views], axis=0)
+        n = len(T)
+        view_idx = make_stratified_view_assignment(
+            n_samples=n,
+            view_weights=self.view_weights[:M],
+            n_rotations=self.n_rotations,
+            seed=self.seed,
+        )
+        rows = np.arange(n)
+        models: list[Any] = []
+        for b in range(self.n_rotations):
+            X_rot_b = X_stack[view_idx[b], rows]
+            mdl_b = self.base_factory(self.seed + 131 * b)
+            mdl_b.fit(X_rot_b, T, E)
+            models.append(mdl_b)
+        self.models_ = models
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.models_, "StratifiedViewTreeEnsemble is not fitted"
+        preds = [np.asarray(m.predict(X), dtype=np.float64) for m in self.models_]
+        return np.mean(preds, axis=0).astype(np.float64)
+
+
+class MultiViewExtraTreesMartingale:
+    """Multi-view ExtraTrees on fold-internal Nelson-Aalen martingale residuals via stratified view rotation.
+
+    Fits FoldPreprocessor strictly on canonical view X_views[0] (X99_tr) and computes martingale
+    target once from (T, E). Trains B rotated ExtraTrees forests (n_estimators_per_rot each,
+    min_samples_leaf=15 unique patients) and averages predictions.
+    """
+
+    def __init__(
+        self,
+        seed: int = 42,
+        view_weights: tuple[float, ...] = DEFAULT_VIEW_WEIGHTS,
+        n_rotations: int = 5,
+        n_estimators_per_rot: int = 100,
+        preprocessor: FoldPreprocessor | None = None,
+    ) -> None:
+        self.seed = int(seed)
+        self.view_weights = tuple(float(w) for w in view_weights)
+        self.n_rotations = int(n_rotations)
+        self.n_estimators_per_rot = int(n_estimators_per_rot)
+        self.prep_ = preprocessor if preprocessor is not None else FoldPreprocessor()
+        self.models_: list[ExtraTreesRegressor] = []
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "MultiViewExtraTreesMartingale":
+        return self.fit_views([X], T, E)
+
+    def fit_views(
+        self,
+        X_views: Sequence[np.ndarray | pd.DataFrame],
+        T: np.ndarray,
+        E: np.ndarray,
+    ) -> "MultiViewExtraTreesMartingale":
+        M = len(X_views)
+        if M == 0:
+            raise ValueError("X_views must be non-empty")
+        Z0 = self.prep_.fit_transform(np.asarray(X_views[0], dtype=np.float64))
+        Z_stack = np.stack(
+            [Z0] + [self.prep_.transform(np.asarray(X_views[m], dtype=np.float64)) for m in range(1, M)],
+            axis=0,
+        )
+        m_target = nelson_aalen_martingale(T, E)
+        n = len(T)
+        view_idx = make_stratified_view_assignment(
+            n_samples=n,
+            view_weights=self.view_weights[:M],
+            n_rotations=self.n_rotations,
+            seed=self.seed,
+        )
+        rows = np.arange(n)
+        models: list[ExtraTreesRegressor] = []
+        for b in range(self.n_rotations):
+            Z_rot_b = Z_stack[view_idx[b], rows]
+            et_b = ExtraTreesRegressor(
+                n_estimators=self.n_estimators_per_rot,
+                max_depth=5,
+                min_samples_leaf=15,
+                max_features=0.35,
+                random_state=self.seed + 131 * b,
+                n_jobs=4,
+            )
+            et_b.fit(Z_rot_b, m_target)
+            models.append(et_b)
+        self.models_ = models
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        assert self.models_, "MultiViewExtraTreesMartingale is not fitted"
+        Zt = self.prep_.transform(np.asarray(X, dtype=np.float64))
+        preds = [np.asarray(m.predict(Zt), dtype=np.float64) for m in self.models_]
+        return np.mean(preds, axis=0).astype(np.float64)
