@@ -1027,3 +1027,159 @@ class BaggedPWENeuralHazard:
             for m in self.members_
         ]
         return np.mean(preds, axis=0).astype(np.float64)
+
+
+def comparable_pairs_from_survival(T: np.ndarray, E: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return index arrays (src, dst) of all comparable right-censored survival pairs."""
+    T = np.asarray(T, dtype=np.float64)
+    E = (np.asarray(E) == 1).astype(np.int8)
+    ev = np.where(E == 1)[0]
+    if len(ev) == 0:
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty
+    comp = (T[None, :] > T[ev, None]) | ((T[None, :] == T[ev, None]) & (E[None, :] == 0))
+    ii, jj = np.where(comp)
+    return ev[ii].astype(np.int64), jj.astype(np.int64)
+
+
+def censored_pairwise_cindex_loss(
+    preds: np.ndarray,
+    src: np.ndarray,
+    dst: np.ndarray,
+    n_samples: int,
+) -> float:
+    """Right-censored smooth logistic pairwise C-index loss scaled by alpha = n_samples / |P|."""
+    n_pairs = len(src)
+    if n_pairs == 0 or n_samples <= 0:
+        return 0.0
+    preds = np.asarray(preds, dtype=np.float64)
+    alpha = float(n_samples) / float(n_pairs)
+    diff = np.clip(preds[src] - preds[dst], -30.0, 30.0)
+    return float(alpha * np.sum(np.logaddexp(0.0, -diff)))
+
+
+def censored_pairwise_cindex_grad_hess(
+    preds: np.ndarray,
+    src: np.ndarray,
+    dst: np.ndarray,
+    n_samples: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Analytic gradient and MM-majorized diagonal Hessian for right-censored pairwise C-index."""
+    n = int(n_samples)
+    grad = np.zeros(n, dtype=np.float64)
+    hess = np.zeros(n, dtype=np.float64)
+    n_pairs = len(src)
+    if n_pairs == 0 or n <= 0:
+        return grad, np.maximum(hess, 1e-3)
+    preds = np.asarray(preds, dtype=np.float64)
+    alpha = float(n) / float(n_pairs)
+    diff = np.clip(preds[src] - preds[dst], -30.0, 30.0)
+    p = 1.0 / (1.0 + np.exp(diff))
+    w_g = alpha * p
+    np.add.at(grad, src, -w_g)
+    np.add.at(grad, dst, w_g)
+    w_h = (2.0 * alpha) * p * (1.0 - p)
+    np.add.at(hess, src, w_h)
+    np.add.at(hess, dst, w_h)
+    hess = np.maximum(hess, 1e-3)
+    return grad, hess
+
+
+class PairwiseCIndexGBDT:
+    """Right-censored pairwise C-index analytic Newton GBDT combining depth-2 XGBoost hist
+    and depth-2 extra_trees LightGBM with leak-free train-fold scale alignment."""
+
+    def __init__(self, seed: int = 42, num_boost_round: int = 220) -> None:
+        self.seed = int(seed)
+        self.num_boost_round = int(num_boost_round)
+        self.xgb_bst_: xgb.Booster | None = None
+        self.lgb_mdl_: lgb.LGBMRegressor | None = None
+        self.mu_xgb_: float = 0.0
+        self.sd_xgb_: float = 1.0
+        self.mu_lgb_: float = 0.0
+        self.sd_lgb_: float = 1.0
+        self.is_degenerate_: bool = False
+
+    def fit(self, X: np.ndarray | pd.DataFrame, T: np.ndarray, E: np.ndarray) -> "PairwiseCIndexGBDT":
+        X_arr = np.asarray(X, dtype=np.float32)
+        n = X_arr.shape[0]
+        src, dst = comparable_pairs_from_survival(T, E)
+        if len(src) == 0 or n == 0:
+            self.is_degenerate_ = True
+            self.xgb_bst_ = None
+            self.lgb_mdl_ = None
+            self.mu_xgb_, self.sd_xgb_ = 0.0, 1.0
+            self.mu_lgb_, self.sd_lgb_ = 0.0, 1.0
+            return self
+
+        self.is_degenerate_ = False
+
+        # Submodel A: XGBoost hist depth-2 with custom pairwise C-index objective
+        def xgb_obj(preds: np.ndarray, _dtrain: xgb.DMatrix) -> tuple[np.ndarray, np.ndarray]:
+            return censored_pairwise_cindex_grad_hess(preds, src, dst, n)
+
+        dtrain = xgb.DMatrix(X_arr)
+        xgb_params = dict(
+            tree_method="hist",
+            max_depth=2,
+            min_child_weight=25.0,
+            learning_rate=0.03,
+            subsample=0.75,
+            colsample_bytree=0.35,
+            reg_alpha=1.0,
+            reg_lambda=15.0,
+            base_score=0.0,
+            seed=self.seed,
+            nthread=4,
+        )
+        self.xgb_bst_ = xgb.train(
+            xgb_params,
+            dtrain,
+            num_boost_round=self.num_boost_round,
+            obj=xgb_obj,
+            verbose_eval=False,
+        )
+
+        # Submodel B: LightGBM extra_trees depth-2 with custom pairwise C-index objective
+        def lgb_obj(_y_true: np.ndarray, y_pred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            return censored_pairwise_cindex_grad_hess(y_pred, src, dst, n)
+
+        self.lgb_mdl_ = lgb.LGBMRegressor(
+            objective=lgb_obj,
+            max_depth=2,
+            num_leaves=4,
+            min_child_samples=30,
+            min_child_weight=25.0,
+            extra_trees=True,
+            learning_rate=0.03,
+            n_estimators=self.num_boost_round,
+            subsample=0.75,
+            subsample_freq=1,
+            colsample_bytree=0.35,
+            reg_alpha=1.0,
+            reg_lambda=15.0,
+            random_state=self.seed + 997,
+            n_jobs=4,
+            verbose=-1,
+        )
+        self.lgb_mdl_.fit(X_arr, np.zeros(n, dtype=np.float64))
+
+        # Leak-free train-fold scale alignment
+        p_xgb_tr = np.asarray(self.xgb_bst_.predict(dtrain), dtype=np.float64)
+        p_lgb_tr = np.asarray(self.lgb_mdl_.predict(X_arr), dtype=np.float64)
+        self.mu_xgb_ = float(p_xgb_tr.mean())
+        self.sd_xgb_ = max(float(p_xgb_tr.std()), 1e-6)
+        self.mu_lgb_ = float(p_lgb_tr.mean())
+        self.sd_lgb_ = max(float(p_lgb_tr.std()), 1e-6)
+        return self
+
+    def predict(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
+        X_arr = np.asarray(X, dtype=np.float32)
+        if self.is_degenerate_:
+            return np.zeros(X_arr.shape[0], dtype=np.float64)
+        assert self.xgb_bst_ is not None and self.lgb_mdl_ is not None
+        p_xgb = np.asarray(self.xgb_bst_.predict(xgb.DMatrix(X_arr)), dtype=np.float64)
+        p_lgb = np.asarray(self.lgb_mdl_.predict(X_arr), dtype=np.float64)
+        z_xgb = (p_xgb - self.mu_xgb_) / self.sd_xgb_
+        z_lgb = (p_lgb - self.mu_lgb_) / self.sd_lgb_
+        return (0.5 * z_xgb + 0.5 * z_lgb).astype(np.float64)

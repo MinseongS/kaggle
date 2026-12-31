@@ -8,11 +8,19 @@
       "updated_at": "20261229-2100"
     },
     "deep_survival_and_rsf": {
+      "status": "LOCKED",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "H007(`REFINE_ONCE`) 및 H007-r1(`KILL`, `s20261230-h007-r1-pwe-rsf`) 2회 실험과 2x2 완전 절제를 통해 소표본(`n=1,146`) 정형 생존 데이터에서의 구조적 한계가 입증됨: (1) 강정규화 PWE 신경망(`mlp_pwe[v3]`, 단독 `0.64353`)은 비비례 직교 신호 대신 `cox_rg[v3]`와 `r=0.9843`(`cox_z` `0.9744`)으로 선형 부분공간에 공선 수렴하여 순증이 `+0.00009`(`t=+0.26`) 노이즈에 그쳤고, (2) 대칭트리 `CatCoxRegModel`은 `nan_mode=\"Min\"` 결측 왜곡으로 단독 `0.62914`로 실패했으며, (3) 17-분위수 잭나이프 LOO-KM 생존 포레스트(`rsf_pseudo[v2]`, 단독 `0.63790`)는 `xgb_aft`(`r=0.9229`)·`pair_rg`(`r=0.8699`)와의 상관 상승으로 다양성을 훼손해 Full 15-fold `dComp=-0.00011`(`t=-0.25`, 7/15승) 열화를 유발함. 추가 탐색 실익이 없으므로 패밀리를 영구 잠금(`LOCKED`) 처리함.",
+      "updated_at": "20261231-0900",
+      "locked_at": "20261231-0900"
+    },
+    "pairwise_concordance_gbdt": {
       "status": "ACTIVE",
       "consecutive_failures": 1,
       "wins": 0,
-      "reason": "소표본(n=1,146) 생존 데이터에서 강정규화·선형 스킵 PWE 신경망(mlp_pwe[v3])과 17-분위수 잭나이프 KM 의사위험 생존 포레스트(rsf_pseudo[v2])가 기존 선형/쌍대·GBDT와 직교(r<0.85)해 15-fold CV_composite를 +0.00050 이상 끌어올릴 것이라는 핵심 가정이 기각됨: Full 15-fold에서 H007_r1_pwe_rsf는 Comp=0.65004로 control_h006_r1(0.65015) 대비 dComp=-0.00011(t=-0.25, 7/15승, dReg=-0.00015<0, OOF 0.65135<0.65162) 열화했으며, mlp_pwe는 cox_rg와 r=0.9843(xgb_cox 0.8646) 공선 수렴해 추가 이득이 +0.00009(t=+0.26)에 그쳤고 rsf_pseudo는 단독 우위(0.63790>et_mart 0.63698)에도 xgb_aft(r=0.9229)·pair_rg(r=0.8699) 상관 급증으로 교체 시 -0.00006(시너지 -0.00013) 하락을 유발함.",
-      "updated_at": "20261230-2100"
+      "reason": "소표본(n≈917/fold) 깊이-2 히스토그램 부스팅에서 MM 대각 헤시안 기반 우측 중도절단 쌍대 C-index 뉴턴 목적함수(PairwiseCIndexGBDT: XGB hist + LGB extra_trees)가 비선형 직교 순위 신호를 제공해 선형4:트리4 대칭 8-모델 등가중 블렌드의 CV_composite을 개선할 것이라는 가정(실측: 5-fold 단독 Comp=0.63723으로 kill_threshold 0.6380 미달, 내부 XGB 0.63822·LGB 0.63625 모두 기존 xgb_cox/xgb_aft[v3_tree] 대비 열위, 고성능 선형군 비중 희석으로 dComp_5f=-0.00064 및 dD56_5f=-0.00138 열화)",
+      "updated_at": "20261231-0900"
     }
   },
   "refines": {
@@ -53,6 +61,15 @@
       "spec_id": "s20261230-h007-r1-pwe-rsf",
       "hypothesis_id": "H007",
       "family_id": "deep_survival_and_rsf",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0,
+      "override_note": ""
+    },
+    {
+      "at": "20261231-0900",
+      "spec_id": "s20261231-h009-pairwise-gbdt",
+      "hypothesis_id": "H009",
+      "family_id": "pairwise_concordance_gbdt",
       "verdict": "KILL",
       "own_gain_delta": 0.0,
       "override_note": ""
