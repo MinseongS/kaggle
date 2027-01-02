@@ -13,6 +13,7 @@ import xgboost as xgb
 import lightgbm as lgb
 from catboost import CatBoostRegressor
 
+from novartis.cv import make_survival_folds
 from novartis.metrics import nelson_aalen_martingale
 
 
@@ -1591,3 +1592,353 @@ class MultiViewExtraTreesMartingale:
         Zt = self.prep_.transform(np.asarray(X, dtype=np.float64))
         preds = [np.asarray(m.predict(Zt), dtype=np.float64) for m in self.models_]
         return np.mean(preds, axis=0).astype(np.float64)
+
+
+class EmpiricalProbitCalibrator:
+    """Zero-transduction empirical probit score calibrator fitted strictly on fold-internal OOF scores.
+
+    Maps any scalar risk prediction monotonically to a bounded Gaussian probit scale using only
+    the sorted training OOF distribution (single-row inference invariant, zero batch dependence).
+    """
+
+    def __init__(self, clip_u: tuple[float, float] = (0.01, 0.99)) -> None:
+        self.clip_u = (float(clip_u[0]), float(clip_u[1]))
+        self.is_constant_: bool = True
+        self.sorted_: np.ndarray | None = None
+        self.median_: float = 0.0
+        self.g_mean_: float = 0.0
+        self.g_std_: float = 1.0
+
+    def fit(self, y_oof: np.ndarray) -> "EmpiricalProbitCalibrator":
+        y = np.asarray(y_oof, dtype=np.float64).ravel()
+        assert np.isfinite(y).all(), "EmpiricalProbitCalibrator.fit requires all finite y_oof"
+        if len(y) == 0 or float(np.std(y)) <= 1e-12:
+            self.is_constant_ = True
+            self.sorted_ = np.sort(y)
+            self.median_ = float(np.median(self.sorted_)) if len(y) > 0 else 0.0
+            self.g_mean_ = 0.0
+            self.g_std_ = 1.0
+            return self
+
+        self.is_constant_ = False
+        self.sorted_ = np.sort(y)
+        self.median_ = float(np.median(self.sorted_))
+        n = float(len(self.sorted_))
+        pos_l = np.searchsorted(self.sorted_, y, side="left")
+        pos_r = np.searchsorted(self.sorted_, y, side="right")
+        u = np.clip((0.5 * (pos_l + pos_r) + 0.5) / (n + 1.0), self.clip_u[0], self.clip_u[1])
+        g = norm.ppf(u)
+        self.g_mean_ = float(np.mean(g))
+        self.g_std_ = max(float(np.std(g)), 1e-6)
+        return self
+
+    def transform(self, y: np.ndarray) -> np.ndarray:
+        y_arr = np.asarray(y, dtype=np.float64).ravel()
+        if self.is_constant_:
+            return np.zeros(len(y_arr), dtype=np.float64)
+        assert self.sorted_ is not None
+        n = float(len(self.sorted_))
+        y_safe = np.where(np.isfinite(y_arr), y_arr, self.median_)
+        pos_l = np.searchsorted(self.sorted_, y_safe, side="left")
+        pos_r = np.searchsorted(self.sorted_, y_safe, side="right")
+        u = np.clip((0.5 * (pos_l + pos_r) + 0.5) / (n + 1.0), self.clip_u[0], self.clip_u[1])
+        return ((norm.ppf(u) - self.g_mean_) / self.g_std_).astype(np.float64)
+
+    def transform_ecdf(self, y: np.ndarray) -> np.ndarray:
+        """Zero-cost zero-transduction uniform ECDF mapping scaled to unit variance (~sqrt(12))."""
+        y_arr = np.asarray(y, dtype=np.float64).ravel()
+        if self.is_constant_:
+            return np.zeros(len(y_arr), dtype=np.float64)
+        assert self.sorted_ is not None
+        n = float(len(self.sorted_))
+        y_safe = np.where(np.isfinite(y_arr), y_arr, self.median_)
+        pos_l = np.searchsorted(self.sorted_, y_safe, side="left")
+        pos_r = np.searchsorted(self.sorted_, y_safe, side="right")
+        u = (0.5 * (pos_l + pos_r) + 0.5) / (n + 1.0)
+        return ((u - 0.5) * np.sqrt(12.0)).astype(np.float64)
+
+
+def simplex_concordance_objective(
+    Z_oof: np.ndarray,
+    T: np.ndarray,
+    E: np.ndarray,
+    tau: float = 1.5,
+    l2_reg: float = 0.25,
+) -> tuple[Callable[[np.ndarray], tuple[float, np.ndarray]], np.ndarray, int]:
+    """Build strongly convex L2-shrunk pairwise Harrell logistic loss and analytic gradient."""
+    Z = np.asarray(Z_oof, dtype=np.float64)
+    T_arr = np.asarray(T, dtype=np.float64)
+    E_arr = (np.asarray(E) == 1).astype(np.int8)
+    n, m = Z.shape
+    w0 = np.full(m, 1.0 / m, dtype=np.float64)
+    src, dst = comparable_pairs_from_survival(T_arr, E_arr)
+    n_pairs = len(src)
+    tau_f = float(tau)
+    l2_f = float(l2_reg)
+
+    def loss_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+        w_arr = np.asarray(w, dtype=np.float64)
+        dw = w_arr - w0
+        if n_pairs == 0:
+            return float(0.5 * l2_f * np.dot(dw, dw)), (l2_f * dw).astype(np.float64)
+        eta = Z @ w_arr
+        diff = np.clip(tau_f * (eta[src] - eta[dst]), -30.0, 30.0)
+        loss = float(np.logaddexp(0.0, -diff).mean()) + 0.5 * l2_f * float(np.dot(dw, dw))
+        sig = -tau_f / ((1.0 + np.exp(diff)) * float(n_pairs))
+        d_eta = (
+            np.bincount(src, weights=sig, minlength=n)
+            - np.bincount(dst, weights=sig, minlength=n)
+        )
+        grad = Z.T @ d_eta + l2_f * dw
+        return loss, grad.astype(np.float64)
+
+    return loss_and_grad, w0, n_pairs
+
+
+def _project_bounded_simplex(x: np.ndarray, w_min: float, w_max: float) -> np.ndarray:
+    """Exact Euclidean projection onto {w : w_min <= w <= w_max, sum(w) == 1} via bisection."""
+    x_arr = np.asarray(x, dtype=np.float64)
+    lo = float(np.min(x_arr) - w_max - 1.0)
+    hi = float(np.max(x_arr) - w_min + 1.0)
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        s = float(np.sum(np.clip(x_arr - mid, w_min, w_max)))
+        if s > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    w = np.clip(x_arr - 0.5 * (lo + hi), w_min, w_max)
+    return w.astype(np.float64)
+
+
+def fit_simplex_concordance_weights(
+    Z_oof: np.ndarray,
+    T: np.ndarray,
+    E: np.ndarray,
+    tau: float = 1.5,
+    l2_reg: float = 0.25,
+    w_min: float = 0.02,
+    w_max: float = 0.45,
+) -> np.ndarray:
+    """Optimize strongly convex L2-shrunk pairwise Harrell logistic loss on the bounded simplex."""
+    Z = np.asarray(Z_oof, dtype=np.float64)
+    m = Z.shape[1]
+    w_min_f = float(w_min)
+    w_max_f = float(w_max)
+    if m * w_min_f > 1.0 + 1e-12 or m * w_max_f < 1.0 - 1e-12:
+        raise ValueError(f"Infeasible simplex bounds [{w_min_f}, {w_max_f}] for M={m}")
+
+    loss_and_grad, w0, n_pairs = simplex_concordance_objective(
+        Z_oof=Z, T=T, E=E, tau=tau, l2_reg=l2_reg
+    )
+    if n_pairs <= 0:
+        return w0
+
+    bounds = [(w_min_f, w_max_f)] * m
+    eq_cons = {
+        "type": "eq",
+        "fun": lambda w: float(np.sum(w) - 1.0),
+        "jac": lambda _w: np.ones(m, dtype=np.float64),
+    }
+    res = minimize(
+        loss_and_grad,
+        w0,
+        method="SLSQP",
+        jac=True,
+        bounds=bounds,
+        constraints=eq_cons,
+        options={"ftol": 1e-12, "maxiter": 200},
+    )
+    w = _project_bounded_simplex(res.x if np.isfinite(res.x).all() else w0, w_min_f, w_max_f)
+    return w
+
+
+def _predict_maybe_single_thread(mdl: Any, X_query: np.ndarray, single_thread: bool = False) -> np.ndarray:
+    """Predict with optional single-threaded ExtraTrees execution for exact perturbation tests."""
+    orig_n_jobs = None
+    if single_thread and hasattr(mdl, "mdl_") and hasattr(mdl.mdl_, "n_jobs"):
+        orig_n_jobs = mdl.mdl_.n_jobs
+        mdl.mdl_.n_jobs = 1
+    try:
+        return np.asarray(mdl.predict(X_query), dtype=np.float64).ravel()
+    finally:
+        if orig_n_jobs is not None:
+            mdl.mdl_.n_jobs = orig_n_jobs
+
+
+@dataclass
+class NestedCalibratedModelFold:
+    """Outer-fold calibrated & subbagged base model artifact fitted strictly on outer tr_idx."""
+
+    mdl_full: Any
+    mu_full: float
+    inner_models: list[tuple[Any, float]]
+    cal_probit: EmpiricalProbitCalibrator
+    raw_oof: np.ndarray
+    z_oof_probit: np.ndarray
+    z_oof_ecdf: np.ndarray
+
+    def predict_calibrated(
+        self,
+        X_query: np.ndarray,
+        mode: str = "probit",
+        single_thread: bool = False,
+    ) -> np.ndarray:
+        X_arr = np.asarray(X_query, dtype=np.float64)
+        cal_fn = self.cal_probit.transform if mode == "probit" else self.cal_probit.transform_ecdf
+        p_full = _predict_maybe_single_thread(self.mdl_full, X_arr, single_thread=single_thread)
+        z_full = cal_fn(p_full - self.mu_full)
+        k_inner = len(self.inner_models)
+        if k_inner == 0:
+            return z_full
+        z_inner_sum = np.zeros(len(X_arr), dtype=np.float64)
+        for mdl_k, mu_k in self.inner_models:
+            p_k = _predict_maybe_single_thread(mdl_k, X_arr, single_thread=single_thread)
+            z_inner_sum += cal_fn(p_k - mu_k)
+        return (0.5 * z_full + (0.5 / float(k_inner)) * z_inner_sum).astype(np.float64)
+
+
+def fit_nested_calibrated_model_fold(
+    model_fn: Callable[[int], Any],
+    X_tr: np.ndarray,
+    T_tr: np.ndarray,
+    E_tr: np.ndarray,
+    rep: int,
+    fold: int,
+    inner_splits: int = 5,
+    clip_u: tuple[float, float] = (0.01, 0.99),
+) -> NestedCalibratedModelFold:
+    """Fit inner-5-fold OOF zero-transduction empirical probit calibrator + full-fold subbagger."""
+    X_arr = np.asarray(X_tr, dtype=np.float64)
+    T_arr = np.asarray(T_tr, dtype=np.float64)
+    E_arr = np.asarray(E_tr, dtype=np.int64)
+    n_tr = len(T_arr)
+
+    inner_df = pd.DataFrame({"PROGRESS": E_arr, "PROGRESSDAY": T_arr})
+    inner_folds = make_survival_folds(
+        inner_df,
+        n_splits=inner_splits,
+        n_repeats=1,
+        base_seed=1000 + int(rep) * 100 + int(fold),
+    )
+
+    outer_seed = 42 + int(rep) * 1000 + int(fold) * 17
+    raw_oof = np.zeros(n_tr, dtype=np.float64)
+    inner_models: list[tuple[Any, float]] = []
+
+    for _, k, in_tr, in_va in inner_folds:
+        mdl_k = model_fn(outer_seed + 101 * (int(k) + 1))
+        mdl_k.fit(X_arr[in_tr], T_arr[in_tr], E_arr[in_tr])
+        mu_k = float(np.mean(mdl_k.predict(X_arr[in_tr])))
+        raw_oof[in_va] = np.asarray(mdl_k.predict(X_arr[in_va]), dtype=np.float64).ravel() - mu_k
+        inner_models.append((mdl_k, mu_k))
+
+    mdl_full = model_fn(outer_seed)
+    mdl_full.fit(X_arr, T_arr, E_arr)
+    mu_full = float(np.mean(mdl_full.predict(X_arr)))
+
+    cal_probit = EmpiricalProbitCalibrator(clip_u=clip_u).fit(raw_oof)
+    z_oof_probit = cal_probit.transform(raw_oof)
+    z_oof_ecdf = cal_probit.transform_ecdf(raw_oof)
+
+    return NestedCalibratedModelFold(
+        mdl_full=mdl_full,
+        mu_full=mu_full,
+        inner_models=inner_models,
+        cal_probit=cal_probit,
+        raw_oof=raw_oof,
+        z_oof_probit=z_oof_probit,
+        z_oof_ecdf=z_oof_ecdf,
+    )
+
+
+class NestedProbitConcordanceStacker:
+    """Outer-fold zero-transduction nested-OOF probit calibrator + bounded-simplex C-index stacker."""
+
+    def __init__(
+        self,
+        specs: Sequence[tuple[str, str, str, Callable[[int], Any]]],
+        tau: float = 1.5,
+        l2_reg: float = 0.25,
+        w_min: float = 0.02,
+        w_max: float = 0.45,
+        inner_splits: int = 5,
+        clip_u: tuple[float, float] = (0.01, 0.99),
+    ) -> None:
+        self.specs = list(specs)
+        self.tau = float(tau)
+        self.l2_reg = float(l2_reg)
+        self.w_min = float(w_min)
+        self.w_max = float(w_max)
+        self.inner_splits = int(inner_splits)
+        self.clip_u = (float(clip_u[0]), float(clip_u[1]))
+        self.fitted_models_: list[tuple[str, str, NestedCalibratedModelFold]] = []
+        self.weights_probit_: np.ndarray | None = None
+        self.weights_ecdf_: np.ndarray | None = None
+
+    def fit(
+        self,
+        views_tr: dict[str, np.ndarray],
+        T_tr: np.ndarray,
+        E_tr: np.ndarray,
+        rep: int,
+        fold: int,
+        fold_model_cache: dict[tuple[str, str, str, int, int], NestedCalibratedModelFold] | None = None,
+    ) -> "NestedProbitConcordanceStacker":
+        fitted: list[tuple[str, str, NestedCalibratedModelFold]] = []
+        z_probit_cols: list[np.ndarray] = []
+        z_ecdf_cols: list[np.ndarray] = []
+
+        for model_name, view_key, prep_tag, model_fn in self.specs:
+            key = (model_name, view_key, prep_tag, int(rep), int(fold))
+            if fold_model_cache is not None and key in fold_model_cache:
+                art = fold_model_cache[key]
+            else:
+                art = fit_nested_calibrated_model_fold(
+                    model_fn=model_fn,
+                    X_tr=views_tr[view_key],
+                    T_tr=T_tr,
+                    E_tr=E_tr,
+                    rep=rep,
+                    fold=fold,
+                    inner_splits=self.inner_splits,
+                    clip_u=self.clip_u,
+                )
+                if fold_model_cache is not None:
+                    fold_model_cache[key] = art
+            fitted.append((model_name, view_key, art))
+            z_probit_cols.append(art.z_oof_probit)
+            z_ecdf_cols.append(art.z_oof_ecdf)
+
+        self.fitted_models_ = fitted
+        Z_oof_probit = np.column_stack(z_probit_cols)
+        Z_oof_ecdf = np.column_stack(z_ecdf_cols)
+        self.weights_probit_ = fit_simplex_concordance_weights(
+            Z_oof_probit, T_tr, E_tr,
+            tau=self.tau, l2_reg=self.l2_reg, w_min=self.w_min, w_max=self.w_max,
+        )
+        self.weights_ecdf_ = fit_simplex_concordance_weights(
+            Z_oof_ecdf, T_tr, E_tr,
+            tau=self.tau, l2_reg=self.l2_reg, w_min=self.w_min, w_max=self.w_max,
+        )
+        return self
+
+    def predict(
+        self,
+        views_query: dict[str, np.ndarray],
+        mode: str = "probit",
+        equal_weights: bool = False,
+        single_thread: bool = False,
+    ) -> np.ndarray:
+        assert self.fitted_models_, "NestedProbitConcordanceStacker is not fitted"
+        assert self.weights_probit_ is not None and self.weights_ecdf_ is not None
+        z_cols = [
+            art.predict_calibrated(views_query[view_key], mode=mode, single_thread=single_thread)
+            for _m, view_key, art in self.fitted_models_
+        ]
+        Z_mat = np.column_stack(z_cols)
+        if equal_weights:
+            w = np.full(len(self.fitted_models_), 1.0 / len(self.fitted_models_), dtype=np.float64)
+        else:
+            w = self.weights_probit_ if mode == "probit" else self.weights_ecdf_
+        return (Z_mat @ w).astype(np.float64)

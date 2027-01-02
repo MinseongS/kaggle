@@ -688,8 +688,9 @@ def build_features_v3_tree(
     data_dir: str | Path,
     split: str = "train",
     max_day: float = 99.0,
+    velocity_prior_days: float = 30.0,
 ) -> pd.DataFrame:
-    """H009 sentinel-cleaned continuous tree-only feature view (p=101, float32).
+    """H009/H008 sentinel-cleaned continuous tree-only feature view (p=101, float32).
 
     Preserves the compact 97-column skeleton of build_features_v2 (avoiding binary dummy
     dilution under tree colsample_bytree=0.35), cleans CDISC unknown sentinels [97, 98, 99]
@@ -698,7 +699,7 @@ def build_features_v3_tree(
       - relapsed_dfi_log
       - pmed_lines_rate
       - vs_shock_mean
-      - vs_wt_rate30
+      - vs_wt_rate30 (Empirical-Bayes damped by velocity_prior_days when > 0)
     Excludes all ECG/QS columns identically (CV_no_qsecg == CV_reg).
     """
     data_dir = Path(data_dir)
@@ -900,11 +901,20 @@ def build_features_v3_tree(
             rate = np.full(len(ids), np.nan, dtype=np.float64)
             valid_multi = (has_wt & (dt > 0) & (w0 > 0)).to_numpy()
             valid_single = (has_wt & (dt == 0)).to_numpy()
-            rate[valid_multi] = (
-                ((w1.to_numpy()[valid_multi] - w0.to_numpy()[valid_multi]) / w0.to_numpy()[valid_multi])
-                / np.maximum(dt.to_numpy()[valid_multi], 14.0)
-                * 30.0
-            )
+            w0_arr = w0.to_numpy()
+            w1_arr = w1.to_numpy()
+            dt_arr = dt.to_numpy()
+            if float(velocity_prior_days) > 0.0:
+                rate[valid_multi] = (
+                    ((w1_arr[valid_multi] - w0_arr[valid_multi]) / w0_arr[valid_multi])
+                    * (30.0 / (dt_arr[valid_multi] + float(velocity_prior_days)))
+                )
+            else:
+                rate[valid_multi] = (
+                    ((w1_arr[valid_multi] - w0_arr[valid_multi]) / w0_arr[valid_multi])
+                    / np.maximum(dt_arr[valid_multi], 14.0)
+                    * 30.0
+                )
             rate[valid_single] = 0.0
             fv["vs_wt_rate30"] = rate
         else:
