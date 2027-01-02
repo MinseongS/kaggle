@@ -936,3 +936,653 @@ def build_features_v3_tree(
 
     out = pd.concat(parts, axis=1).replace([np.inf, -np.inf], np.nan)
     return out.astype(np.float32)
+
+
+def _build_v4_ecog_vs(
+    sub_dir: Path,
+    ids: pd.Index,
+    max_day: float,
+    include_linear_ecog_extras: bool,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Shared shift-anchored & dt==0->NaN ECOG and VS longitudinal builders for v4."""
+    ecog_cols = (
+        (
+            "ecog_first",
+            "ecog_mean",
+            "ecog_max",
+            "ecog_last",
+            "ecog_ge1_last",
+            "ecog_tw28",
+            "ecog_delta",
+            "ecog_rise_from_first",
+        )
+        if include_linear_ecog_extras
+        else (
+            "ecog_first",
+            "ecog_mean",
+            "ecog_max",
+            "ecog_last",
+            "ecog_tw28",
+            "ecog_delta",
+        )
+    )
+    ecog = pd.read_csv(sub_dir / "ECOG.csv")
+    if not ecog.empty:
+        ecog["ECOGDAY"] = pd.to_numeric(ecog["ECOGDAY"], errors="coerce")
+        ecog["ECOG"] = pd.to_numeric(ecog["ECOG"], errors="coerce")
+        ecog = ecog.dropna(subset=["ECOG", "ECOGDAY"])
+        ecog = ecog[ecog["ECOGDAY"] <= max_day].sort_values(
+            ["USUBJID", "ECOGDAY"], kind="mergesort"
+        )
+
+    fe = pd.DataFrame(index=ids)
+    if not ecog.empty:
+        g_e = ecog.groupby("USUBJID", sort=False)
+        ecog_first = g_e["ECOG"].first().reindex(ids).astype(np.float64)
+        ecog_mean = g_e["ECOG"].mean().reindex(ids).astype(np.float64)
+        ecog_max = g_e["ECOG"].max().reindex(ids).astype(np.float64)
+        ecog_last = g_e["ECOG"].last().reindex(ids).astype(np.float64)
+        t_first_e = g_e["ECOGDAY"].first().reindex(ids).astype(np.float64)
+        t_last_e = g_e["ECOGDAY"].last().reindex(ids).astype(np.float64)
+        dt_ecog = t_last_e - t_first_e
+
+        t_last_row = g_e["ECOGDAY"].transform("last").astype(np.float64)
+        w_e = np.exp(-(t_last_row - ecog["ECOGDAY"].astype(np.float64)) / 28.0)
+        w_sum = w_e.groupby(ecog["USUBJID"], sort=False).sum()
+        wx_sum = (w_e * ecog["ECOG"].astype(np.float64)).groupby(ecog["USUBJID"], sort=False).sum()
+        ecog_tw28 = (wx_sum / w_sum).reindex(ids).astype(np.float64)
+
+        fe["ecog_first"] = ecog_first
+        fe["ecog_mean"] = ecog_mean
+        fe["ecog_max"] = ecog_max
+        fe["ecog_last"] = ecog_last
+        if include_linear_ecog_extras:
+            fe["ecog_ge1_last"] = np.where(
+                ecog_last.notna(), (ecog_last >= 1.0).astype(np.float32), np.nan
+            )
+        fe["ecog_tw28"] = ecog_tw28
+        fe["ecog_delta"] = np.where(dt_ecog > 0.0, ecog_last - ecog_first, np.nan)
+        if include_linear_ecog_extras:
+            fe["ecog_rise_from_first"] = np.where(
+                dt_ecog > 0.0, np.maximum(ecog_max - ecog_first, 0.0), np.nan
+            )
+    else:
+        for c in ecog_cols:
+            fe[c] = np.nan
+
+    vs_cols = (
+        "vs_pp_mean",
+        "vs_sbp_mean",
+        "vs_hr_mean",
+        "vs_shock_mean",
+        "vs_bmi_last",
+        "vs_bmi_first",
+        "vs_wt_vel60",
+        "vs_wt_nadir_drop",
+        "vs_hr_first",
+        "vs_hr_vel60",
+    )
+    vs = pd.read_csv(sub_dir / "VS.csv")
+    if not vs.empty:
+        for c in ("VSTESTDAY", "SYSBP", "DIABP", "HRTRATE", "WEIGHT", "HEIGHT"):
+            if c in vs.columns:
+                vs[c] = pd.to_numeric(vs[c], errors="coerce")
+        vs = vs[vs["VSTESTDAY"] <= max_day].sort_values(
+            ["USUBJID", "VSTESTDAY"], kind="mergesort"
+        )
+
+    fv = pd.DataFrame(index=ids)
+    if not vs.empty:
+        vs["PP"] = vs["SYSBP"] - vs["DIABP"]
+        fv["vs_pp_mean"] = vs.groupby("USUBJID")["PP"].mean().reindex(ids).astype(np.float64)
+        fv["vs_sbp_mean"] = vs.groupby("USUBJID")["SYSBP"].mean().reindex(ids).astype(np.float64)
+        fv["vs_hr_mean"] = vs.groupby("USUBJID")["HRTRATE"].mean().reindex(ids).astype(np.float64)
+        shock = vs["HRTRATE"] / vs["SYSBP"].replace(0, np.nan)
+        fv["vs_shock_mean"] = shock.groupby(vs["USUBJID"]).mean().reindex(ids).astype(np.float64)
+
+        ht = vs.groupby("USUBJID")["HEIGHT"].median().reindex(ids).astype(np.float64)
+        ht_m2 = ((ht / 100.0) ** 2).replace(0, np.nan)
+
+        wt = vs[["USUBJID", "VSTESTDAY", "WEIGHT"]].dropna()
+        if not wt.empty:
+            g_wt = wt.groupby("USUBJID", sort=False)
+            w0 = g_wt["WEIGHT"].first().reindex(ids).astype(np.float64)
+            w1 = g_wt["WEIGHT"].last().reindex(ids).astype(np.float64)
+            w_min = g_wt["WEIGHT"].min().reindex(ids).astype(np.float64)
+            t0_wt = g_wt["VSTESTDAY"].first().reindex(ids).astype(np.float64)
+            t1_wt = g_wt["VSTESTDAY"].last().reindex(ids).astype(np.float64)
+            dt_wt = t1_wt - t0_wt
+            valid_wt = w0.notna() & w1.notna() & dt_wt.notna() & (dt_wt > 0.0) & (w0 > 0.0)
+
+            fv["vs_bmi_last"] = w1 / ht_m2
+            fv["vs_bmi_first"] = w0 / ht_m2
+            fv["vs_wt_vel60"] = np.where(
+                valid_wt,
+                ((w1 - w0) / w0) * (60.0 / (dt_wt + 30.0)),
+                np.nan,
+            )
+            fv["vs_wt_nadir_drop"] = np.where(
+                valid_wt,
+                (w_min - w0) / w0,
+                np.nan,
+            )
+        else:
+            fv["vs_bmi_last"] = np.nan
+            fv["vs_bmi_first"] = np.nan
+            fv["vs_wt_vel60"] = np.nan
+            fv["vs_wt_nadir_drop"] = np.nan
+
+        hr = vs[["USUBJID", "VSTESTDAY", "HRTRATE"]].dropna()
+        if not hr.empty:
+            g_hr = hr.groupby("USUBJID", sort=False)
+            hr0 = g_hr["HRTRATE"].first().reindex(ids).astype(np.float64)
+            hr1 = g_hr["HRTRATE"].last().reindex(ids).astype(np.float64)
+            t0_hr = g_hr["VSTESTDAY"].first().reindex(ids).astype(np.float64)
+            t1_hr = g_hr["VSTESTDAY"].last().reindex(ids).astype(np.float64)
+            dt_hr = t1_hr - t0_hr
+            valid_hr = hr0.notna() & hr1.notna() & dt_hr.notna() & (dt_hr > 0.0)
+
+            fv["vs_hr_first"] = hr0
+            fv["vs_hr_vel60"] = np.where(
+                valid_hr,
+                (hr1 - hr0) * (60.0 / (dt_hr + 30.0)),
+                np.nan,
+            )
+        else:
+            fv["vs_hr_first"] = np.nan
+            fv["vs_hr_vel60"] = np.nan
+    else:
+        for c in vs_cols:
+            fv[c] = np.nan
+
+    return fe, fv
+
+
+def build_features_v4_linear(
+    data_dir: str | Path,
+    split: str = "train",
+    max_day: float = 99.0,
+) -> pd.DataFrame:
+    """H010 domain-invariant clinical & longitudinal feature view for linear/pairwise models (p=131).
+
+    Extends v3 by:
+      1. Dropping 6 raw date columns that are monotonically redundant with log-transformed intervals.
+      2. Adding baseline oncology & ribociclib landmark toxicity separation (+8 cols).
+      3. Decomposing PriorMED lines (metastatic vs early, last-line duration/reason, primary resistance,
+         objective response) + PriorRAD recent 6m + PriorSUR gap from init + de_novo_naive (+11 cols).
+      4. Shift-anchored baseline levels (`*_first`), exponential recency ECOG (`ecog_tw28`), and
+         strict `dt == 0 -> NaN` longitudinal velocities (`ecog_delta`, `ecog_rise_from_first`,
+         `vs_wt_vel60`, `vs_wt_nadir_drop`, `vs_hr_vel60`), excluding ECG/QS identically.
+    """
+    data_dir = Path(data_dir)
+    main = pd.read_csv(data_dir / f"{split}.csv").set_index("USUBJID")
+    sub_dir = data_dir / split
+    ids = main.index
+
+    code_pfx = ("MHHLG", "MHSOC", "CMATC", "SAEHLG", "SAESOC", "CTCHLG", "CTCSOC")
+    drop_raw = {"PROGRESS", "PROGRESSDAY", "STUDYTYPE", "THERAPY5"}
+    keep_raw = [
+        c for c in main.columns
+        if c not in drop_raw and not any(c.startswith(p) for p in code_pfx)
+    ]
+    X = main[keep_raw].copy()
+
+    # Extract raw STAGEINITDAY & DFI before dropping STAGEINITDAY
+    stageinitday_raw = pd.to_numeric(main["STAGEINITDAY"], errors="coerce")
+    dfi = (-stageinitday_raw).clip(lower=0.0)
+
+    # CDISC sentinel cleaning on code columns
+    _clean_cdisc_sentinels(X, _V3_MAIN_CODE_COLS)
+
+    # Nominal one-hot indicators + known flags (same skeleton as v3)
+    if "ETHNIC" in X.columns:
+        X["ETHNIC_known"] = X["ETHNIC"].notna().astype(np.float32)
+        for k in _V3_ETHNIC_CODES:
+            X[f"ethnic_c{k}"] = (X["ETHNIC"] == float(k)).astype(np.float32)
+    else:
+        X["ETHNIC_known"] = np.float32(0.0)
+        for k in _V3_ETHNIC_CODES:
+            X[f"ethnic_c{k}"] = np.float32(0.0)
+
+    if "HISTGRAD" in X.columns:
+        X["histgrad_known"] = X["HISTGRAD"].notna().astype(np.float32)
+    else:
+        X["histgrad_known"] = np.float32(0.0)
+
+    if "AEACNRIB" in X.columns:
+        X["aeacnrib_mod"] = X["AEACNRIB"].notna().astype(np.float32)
+        for k in _V3_AEACNRIB_CODES:
+            X[f"aeacnrib_c{k}"] = (X["AEACNRIB"] == float(k)).astype(np.float32)
+    else:
+        X["aeacnrib_mod"] = np.float32(0.0)
+        for k in _V3_AEACNRIB_CODES:
+            X[f"aeacnrib_c{k}"] = np.float32(0.0)
+
+    # Drop nominal raw codes AND raw STAGEINITDAY (-1 of 6 monotonic raw date cols)
+    X = X.drop(columns=[c for c in ("ETHNIC", "AEACNRIB", "aeacnrib_code", "STAGEINITDAY") if c in X.columns])
+
+    # DFI & metastatic/clinical baseline features (v3)
+    X["dfi_log1p"] = np.log1p(dfi)
+    X["de_novo_meta"] = ((X["STAGEINIT"] == 8.0) | (dfi <= 90.0)).astype(np.float32)
+    X["stage_jump"] = X["STAGEBSL"] - X["STAGEINIT"]
+    X["relapsed_early"] = ((X["STAGEINIT"] < 8.0) & (X["STAGEBSL"] == 8.0)).astype(np.float32)
+    relapsed_met = ((X["STAGEINIT"] < 8.0) & (dfi > 90.0)).astype(np.float32)
+    X["relapsed_met"] = relapsed_met
+    X["relapsed_dfi_log"] = np.where(relapsed_met > 0.5, np.log1p(dfi), np.nan)
+    X["relapse_within_2y"] = ((relapsed_met > 0.5) & (dfi <= 730.0)).astype(np.float32)
+    X["relapse_gt_5y"] = ((relapsed_met > 0.5) & (dfi > 1825.0)).astype(np.float32)
+
+    meta_cols = [f"METALOC{i}" for i in range(1, 7) if f"METALOC{i}" in X.columns]
+    X["meta_site_count"] = X[meta_cols].fillna(0).sum(axis=1)
+    X["bone_only"] = ((X["METALOC2"] == 1) & (X["meta_site_count"] == 1)).astype(np.float32)
+    X["liver_plus_multi"] = ((X["METALOC4"] == 1) & (X["meta_site_count"] >= 2)).astype(np.float32)
+    X["pr_neg"] = (X["RECSTATUS2"] == 0.0).astype(np.float32)
+    X["tox_total"] = X["SAECOUNT"].fillna(0) + X["CTCCOUNT"].fillna(0)
+
+    for pfx in code_pfx:
+        cols = [c for c in main.columns if c.startswith(pfx)]
+        X[f"{pfx}_nnz"] = (main[cols].fillna(0) > 0).sum(axis=1) if cols else 0.0
+
+    # Block 2: Baseline oncology & ribociclib landmark toxicity separation (+8 cols)
+    th_sum = pd.Series(0.0, index=ids, dtype=np.float64)
+    for k in range(1, 5):
+        col_t = f"THERAPY{k}"
+        if col_t in main.columns:
+            th_sum = th_sum + pd.to_numeric(main[col_t], errors="coerce").fillna(0.0)
+    X["therapy_count"] = th_sum.astype(np.float32)
+    X["er_pr_concordant"] = ((X["RECSTATUS1"] == 1.0) & (X["RECSTATUS2"] == 1.0)).astype(np.float32)
+    X["non_bone_meta_count"] = (X["meta_site_count"] - X["METALOC2"].fillna(0.0)).clip(lower=0.0).astype(np.float32)
+
+    sae_cnt = pd.to_numeric(X["SAECOUNT"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    ctc_cnt = pd.to_numeric(X["CTCCOUNT"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    X["sae_log1p"] = np.log1p(sae_cnt)
+    X["ctc_log1p"] = np.log1p(ctc_cnt)
+    X["ctc_uncomplicated"] = ((ctc_cnt > 0.0) & (sae_cnt == 0.0)).astype(np.float32)
+    X["sae_burden_ratio"] = (sae_cnt / (sae_cnt + ctc_cnt + 1.0)).astype(np.float32)
+    X["sae_with_rib_mod"] = ((sae_cnt > 0.0) & (X["aeacnrib_mod"] > 0.5)).astype(np.float32)
+
+    parts = [X]
+
+    # Block 3: PriorMED line decomposition, last-line trajectory & resistance
+    pmed = pd.read_csv(sub_dir / "PriorMED.csv")
+    if not pmed.empty:
+        pmed["PTMEDSTARTDAY"] = pd.to_numeric(pmed["PTMEDSTARTDAY"], errors="coerce")
+        pmed["PTMEDENDDAY"] = pd.to_numeric(pmed["PTMEDENDDAY"], errors="coerce")
+        pmed = pmed[pmed["PTMEDSTARTDAY"].isna() | (pmed["PTMEDSTARTDAY"] <= max_day)].copy()
+        _clean_cdisc_sentinels(pmed, ("PTMEDNAM", "PTMEDBRESP", "PTMEDSET", "PTMEDREAS"))
+        pmed["end_clip"] = pmed["PTMEDENDDAY"].clip(upper=max_day)
+        pmed["dur_row"] = (pmed["end_clip"] - pmed["PTMEDSTARTDAY"]).clip(lower=0.0)
+    else:
+        for c in ("PTMEDSTARTDAY", "PTMEDENDDAY", "PTMEDBRESP", "PTMEDSET", "PTMEDREAS", "PTMEDNAM"):
+            if c in pmed.columns:
+                pmed[c] = pd.Series(dtype=np.float64)
+        pmed["end_clip"] = pd.Series(dtype=np.float64)
+        pmed["dur_row"] = pd.Series(dtype=np.float64)
+
+    pm = pd.DataFrame(index=ids)
+    pm["pmed_n"] = pmed.groupby("USUBJID").size().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_n_uniq"] = pmed.groupby("USUBJID")["PTMEDNAM"].nunique().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_has_any"] = (pm["pmed_n"] > 0).astype(np.float32)
+    p_start = pmed.groupby("USUBJID")["PTMEDSTARTDAY"].min().reindex(ids).astype(np.float64)
+    p_end = pmed.groupby("USUBJID")["end_clip"].max().reindex(ids).astype(np.float64)
+    pm["pmed_first_start_log"] = np.log1p((-p_start).clip(lower=0.0))
+    pm["pmed_last_end_log"] = np.log1p((-p_end).clip(lower=0.0))
+    dur = pmed["dur_row"]
+    pm["pmed_dur_max_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).max().reindex(ids).astype(np.float64))
+    pm["pmed_dur_sum_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).sum().reindex(ids).astype(np.float64))
+    pm["pmed_reas_prog"] = (pmed["PTMEDREAS"] == 1.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_set_max"] = pmed.groupby("USUBJID")["PTMEDSET"].max().reindex(ids).astype(np.float64)
+    pm["pmed_has_meta_set"] = (pmed["PTMEDSET"] == 3.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_has_neo_set"] = (pmed["PTMEDSET"] == 2.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_bresp_worst"] = pmed.groupby("USUBJID")["PTMEDBRESP"].max().reindex(ids).astype(np.float64)
+    for dcode in (1, 2, 3, 4, 5):
+        pm[f"pmed_drug_{dcode}"] = (pmed["PTMEDNAM"] == dcode).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_tfi_ratio"] = (-p_end).clip(lower=0.0) / (dfi + 30.0)
+    pm["pmed_relapse_lt1y"] = ((p_end > -365.0) & p_end.notna()).astype(np.float32)
+    pm["pmed_tfi_lt6m"] = ((p_end >= -180.0) & p_end.notna()).astype(np.float32)
+    pm["pmed_tfi_gt2y"] = ((p_end < -730.0) & p_end.notna()).astype(np.float32)
+    pm["pmed_meta_prog"] = (
+        ((pmed["PTMEDSET"] == 3.0) & (pmed["PTMEDREAS"] == 1.0))
+        .groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    )
+    pm["pmed_bresp_pd"] = (
+        (pmed["PTMEDBRESP"] == 4.0)
+        .groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    )
+    pm["pmed_lines_rate"] = np.where(
+        pm["pmed_has_any"] > 0.5,
+        np.log1p(pm["pmed_n"] / ((dfi / 365.25) + 0.5)),
+        np.nan,
+    )
+
+    # New v4 PriorMED features (+8 cols)
+    n_meta = (pmed["PTMEDSET"] == 3.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).astype(np.float64)
+    n_early = pmed["PTMEDSET"].isin([1.0, 2.0]).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_meta_n_log"] = np.log1p(n_meta)
+    pm["pmed_early_n_log"] = np.log1p(n_early)
+    pm["pmed_meta_share"] = np.where(pm["pmed_n"] > 0.0, n_meta / np.maximum(pm["pmed_n"], 1.0), np.nan)
+    pm["pmed_min_dur_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).min().reindex(ids).astype(np.float64))
+
+    if not pmed.empty:
+        pmed["_end_ord"] = pmed["end_clip"].fillna(-1e12)
+        pmed["_start_ord"] = pmed["PTMEDSTARTDAY"].fillna(-1e12)
+        pmed_sorted = pmed.sort_values(
+            ["USUBJID", "_end_ord", "_start_ord"],
+            ascending=[True, True, True],
+            kind="mergesort",
+        )
+        g_last = pmed_sorted.groupby("USUBJID", sort=False).last()
+        pm["pmed_last_dur_log"] = np.log1p(g_last["dur_row"].reindex(ids).astype(np.float64))
+        pm["pmed_last_reas_prog"] = (g_last["PTMEDREAS"].reindex(ids) == 1.0).astype(np.float32)
+    else:
+        pm["pmed_last_dur_log"] = np.nan
+        pm["pmed_last_reas_prog"] = np.float32(0.0)
+
+    prim_row = (
+        (pmed["PTMEDSET"].isin([1.0, 2.0]) & (pmed["dur_row"] <= 730.0) & (pmed["PTMEDREAS"] == 1.0))
+        | (
+            (pmed["PTMEDSET"] == 3.0)
+            & (((pmed["dur_row"] <= 180.0) & (pmed["PTMEDREAS"] == 1.0)) | (pmed["PTMEDBRESP"] == 4.0))
+        )
+    )
+    pm["pmed_prim_resist"] = (
+        prim_row.groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    )
+    resp_row = pmed["PTMEDBRESP"].isin([1.0, 2.0])
+    pm["pmed_ever_obj_resp"] = (
+        resp_row.groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    )
+    parts.append(pm)
+
+    # PriorRAD (drop prad_last_end_day, add prad_recent_6m)
+    prad = pd.read_csv(sub_dir / "PriorRAD.csv")
+    if not prad.empty:
+        prad["RADIOSTARTDAY"] = pd.to_numeric(prad["RADIOSTARTDAY"], errors="coerce")
+        prad["RADIOENDDAY"] = pd.to_numeric(prad["RADIOENDDAY"], errors="coerce")
+        _clean_cdisc_sentinels(prad, ("RADIOSET", "RADIOLOC"))
+        prad["end_clip"] = prad["RADIOENDDAY"].clip(upper=max_day)
+    else:
+        for c in ("RADIOSTARTDAY", "RADIOENDDAY", "RADIOSET", "RADIOLOC"):
+            if c in prad.columns:
+                prad[c] = pd.Series(dtype=np.float64)
+        prad["end_clip"] = pd.Series(dtype=np.float64)
+    pr = pd.DataFrame(index=ids)
+    pr["prad_n"] = prad.groupby("USUBJID").size().reindex(ids).fillna(0.0).astype(np.float64)
+    pr["prad_has_any"] = (pr["prad_n"] > 0).astype(np.float32)
+    r_end = prad.groupby("USUBJID")["end_clip"].max().reindex(ids).astype(np.float64)
+    r_start = prad.groupby("USUBJID")["RADIOSTARTDAY"].min().reindex(ids).astype(np.float64)
+    pr["prad_last_end_log"] = np.log1p((-r_end).clip(lower=0.0))
+    pr["prad_first_start_log"] = np.log1p((-r_start).clip(lower=0.0))
+    pr["prad_set_max"] = prad.groupby("USUBJID")["RADIOSET"].max().reindex(ids).astype(np.float64)
+    pr["prad_palliative"] = (prad["RADIOSET"] == 3.0).groupby(prad["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    for loc in (1, 2, 4, 6):
+        pr[f"prad_loc_{loc}"] = (prad["RADIOLOC"] == loc).groupby(prad["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pr["prad_recent_6m"] = ((r_end >= -180.0) & r_end.notna()).astype(np.float32)
+    parts.append(pr)
+
+    # PriorSUR (drop psur_last_day, add psur_gap_from_init_log)
+    psur = pd.read_csv(sub_dir / "PriorSUR.csv")
+    if not psur.empty:
+        psur["SURGERYDAY"] = pd.to_numeric(psur["SURGERYDAY"], errors="coerce")
+        _clean_cdisc_sentinels(psur, ("SURGERYRESIDIS",))
+    else:
+        for c in ("SURGERYDAY", "SURGERYRESIDIS"):
+            if c in psur.columns:
+                psur[c] = pd.Series(dtype=np.float64)
+    ps = pd.DataFrame(index=ids)
+    ps["psur_n"] = psur.groupby("USUBJID").size().reindex(ids).fillna(0.0).astype(np.float64)
+    ps["psur_has_any"] = (ps["psur_n"] > 0).astype(np.float32)
+    s_last = psur.groupby("USUBJID")["SURGERYDAY"].max().reindex(ids).astype(np.float64)
+    ps["psur_last_log"] = np.log1p((-s_last).clip(lower=0.0))
+    ps["psur_residis_pos"] = psur.groupby("USUBJID")["SURGERYRESIDIS"].max().reindex(ids).astype(np.float64)
+    ps["psur_gap_from_init_log"] = np.where(
+        s_last.notna() & stageinitday_raw.notna(),
+        np.log1p((s_last - stageinitday_raw).clip(lower=0.0)),
+        np.nan,
+    )
+    parts.append(ps)
+
+    # Timeline (drop prior_any_last_day, add de_novo_naive)
+    tl = pd.DataFrame(index=ids)
+    any_last = pd.concat([p_end, r_end, s_last], axis=1).max(axis=1)
+    any_first = pd.concat([p_start, r_start, s_last], axis=1).min(axis=1)
+    tl["prior_any_last_log"] = np.log1p((-any_last).clip(lower=0.0))
+    tl["prior_any_first_log"] = np.log1p((-any_first).clip(lower=0.0))
+    tl["prior_modalities"] = (pm["pmed_has_any"] + pr["prad_has_any"] + ps["psur_has_any"]).astype(np.float32)
+    tl["prior_gap_from_init_log"] = np.log1p((any_last - stageinitday_raw).clip(lower=0.0))
+    tl["prior_has_any"] = (tl["prior_modalities"] > 0).astype(np.float32)
+    tl["liver_pretreated"] = ((X["METALOC4"] == 1.0) & (pm["pmed_has_any"] > 0.5)).astype(np.float32)
+    tl["de_novo_naive"] = ((X["de_novo_meta"] > 0.5) & (pm["pmed_has_any"] < 0.5)).astype(np.float32)
+    parts.append(tl)
+
+    # Block 4: Shift-anchored ECOG (8 cols) & VS (10 cols)
+    fe, fv = _build_v4_ecog_vs(sub_dir, ids, max_day, include_linear_ecog_extras=True)
+    parts.append(fe)
+    parts.append(fv)
+
+    out = pd.concat(parts, axis=1).replace([np.inf, -np.inf], np.nan)
+    return out.astype(np.float32)
+
+
+def build_features_v4_tree(
+    data_dir: str | Path,
+    split: str = "train",
+    max_day: float = 99.0,
+) -> pd.DataFrame:
+    """H010 non-diluted continuous/interaction tree feature view (p=112, float32).
+
+    Starts from the v3_tree skeleton (p=101, retaining cleaned raw ETHNIC & AEACNRIB for native
+    tree branching without binary one-hot/bucket dilution):
+      1. Drops the 6 monotonic raw date columns (-6 cols).
+      2. Adds 4 high-SNR baseline/toxicity features in main (+4 cols).
+      3. Adds 8 high-SNR PriorMED/PriorSUR/timeline features with PTMEDNAM sentinel cleaning (+8 cols).
+      4. Applies shift-anchored baseline levels (`*_first`), `ecog_tw28`, and strict `dt == 0 -> NaN`
+         longitudinal velocities (`ECOG` +2 cols, `VS` -2 + 5 = +3 cols; ECG/QS excluded identically).
+    """
+    data_dir = Path(data_dir)
+    main = pd.read_csv(data_dir / f"{split}.csv").set_index("USUBJID")
+    sub_dir = data_dir / split
+    ids = main.index
+
+    code_pfx = ("MHHLG", "MHSOC", "CMATC", "SAEHLG", "SAESOC", "CTCHLG", "CTCSOC")
+    drop_raw = {"PROGRESS", "PROGRESSDAY", "STUDYTYPE", "THERAPY5"}
+    keep_raw = [
+        c for c in main.columns
+        if c not in drop_raw and not any(c.startswith(p) for p in code_pfx)
+    ]
+    X = main[keep_raw].copy()
+
+    # Extract raw STAGEINITDAY & DFI before dropping STAGEINITDAY
+    stageinitday_raw = pd.to_numeric(main["STAGEINITDAY"], errors="coerce")
+    dfi = (-stageinitday_raw).clip(lower=0.0)
+
+    # Clean CDISC sentinels on code columns while keeping raw ETHNIC & AEACNRIB
+    _clean_cdisc_sentinels(X, _V3_MAIN_CODE_COLS)
+
+    if "ETHNIC" in X.columns:
+        X["ETHNIC_known"] = X["ETHNIC"].notna().astype(np.float32)
+    else:
+        X["ETHNIC_known"] = np.float32(0.0)
+
+    # Drop raw STAGEINITDAY (-1 of 6 monotonic raw date cols)
+    X = X.drop(columns=[c for c in ("STAGEINITDAY",) if c in X.columns])
+
+    X["dfi_log1p"] = np.log1p(dfi)
+    X["de_novo_meta"] = ((X["STAGEINIT"] == 8.0) | (dfi <= 90.0)).astype(np.float32)
+    X["stage_jump"] = X["STAGEBSL"] - X["STAGEINIT"]
+    X["relapsed_early"] = ((X["STAGEINIT"] < 8.0) & (X["STAGEBSL"] == 8.0)).astype(np.float32)
+
+    meta_cols = [f"METALOC{i}" for i in range(1, 7) if f"METALOC{i}" in X.columns]
+    X["meta_site_count"] = X[meta_cols].fillna(0).sum(axis=1)
+    X["bone_only"] = ((X["METALOC2"] == 1) & (X["meta_site_count"] == 1)).astype(np.float32)
+    X["liver_plus_multi"] = ((X["METALOC4"] == 1) & (X["meta_site_count"] >= 2)).astype(np.float32)
+    X["pr_neg"] = (X["RECSTATUS2"] == 0.0).astype(np.float32)
+    X["tox_total"] = X["SAECOUNT"].fillna(0) + X["CTCCOUNT"].fillna(0)
+    if "AEACNRIB" in X.columns:
+        X["aeacnrib_mod"] = X["AEACNRIB"].notna().astype(np.float32)
+        X["aeacnrib_code"] = X["AEACNRIB"].fillna(0.0)
+    else:
+        X["aeacnrib_mod"] = np.float32(0.0)
+        X["aeacnrib_code"] = np.float32(0.0)
+
+    for pfx in code_pfx:
+        cols = [c for c in main.columns if c.startswith(pfx)]
+        X[f"{pfx}_nnz"] = (main[cols].fillna(0) > 0).sum(axis=1) if cols else 0.0
+
+    relapsed_met = (X["STAGEINIT"] < 8.0) & (dfi > 90.0)
+    X["relapsed_dfi_log"] = np.where(relapsed_met, np.log1p(dfi), np.nan)
+
+    # Step 2: 4 continuous/core interaction features in main (+4 cols)
+    th_sum = pd.Series(0.0, index=ids, dtype=np.float64)
+    for k in range(1, 5):
+        col_t = f"THERAPY{k}"
+        if col_t in main.columns:
+            th_sum = th_sum + pd.to_numeric(main[col_t], errors="coerce").fillna(0.0)
+    X["therapy_count"] = th_sum.astype(np.float32)
+    X["non_bone_meta_count"] = (X["meta_site_count"] - X["METALOC2"].fillna(0.0)).clip(lower=0.0).astype(np.float32)
+    sae_cnt = pd.to_numeric(X["SAECOUNT"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    ctc_cnt = pd.to_numeric(X["CTCCOUNT"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    X["ctc_uncomplicated"] = ((ctc_cnt > 0.0) & (sae_cnt == 0.0)).astype(np.float32)
+    X["sae_burden_ratio"] = (sae_cnt / (sae_cnt + ctc_cnt + 1.0)).astype(np.float32)
+
+    parts = [X]
+
+    # Step 3: PriorMED (with PTMEDNAM sentinel cleaning; drop 2 raw date cols, add 6 high-SNR cols)
+    pmed = pd.read_csv(sub_dir / "PriorMED.csv")
+    if not pmed.empty:
+        pmed["PTMEDSTARTDAY"] = pd.to_numeric(pmed["PTMEDSTARTDAY"], errors="coerce")
+        pmed["PTMEDENDDAY"] = pd.to_numeric(pmed["PTMEDENDDAY"], errors="coerce")
+        pmed = pmed[pmed["PTMEDSTARTDAY"].isna() | (pmed["PTMEDSTARTDAY"] <= max_day)].copy()
+        _clean_cdisc_sentinels(pmed, ("PTMEDNAM", "PTMEDBRESP", "PTMEDSET", "PTMEDREAS"))
+        pmed["end_clip"] = pmed["PTMEDENDDAY"].clip(upper=max_day)
+        pmed["dur_row"] = (pmed["end_clip"] - pmed["PTMEDSTARTDAY"]).clip(lower=0.0)
+    else:
+        for c in ("PTMEDSTARTDAY", "PTMEDENDDAY", "PTMEDBRESP", "PTMEDSET", "PTMEDREAS", "PTMEDNAM"):
+            if c in pmed.columns:
+                pmed[c] = pd.Series(dtype=np.float64)
+        pmed["end_clip"] = pd.Series(dtype=np.float64)
+        pmed["dur_row"] = pd.Series(dtype=np.float64)
+
+    pm = pd.DataFrame(index=ids)
+    pm["pmed_n"] = pmed.groupby("USUBJID").size().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_n_uniq"] = pmed.groupby("USUBJID")["PTMEDNAM"].nunique().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_has_any"] = (pm["pmed_n"] > 0).astype(np.float32)
+    p_start = pmed.groupby("USUBJID")["PTMEDSTARTDAY"].min().reindex(ids).astype(np.float64)
+    p_end = pmed.groupby("USUBJID")["end_clip"].max().reindex(ids).astype(np.float64)
+    pm["pmed_first_start_log"] = np.log1p((-p_start).clip(lower=0.0))
+    pm["pmed_last_end_log"] = np.log1p((-p_end).clip(lower=0.0))
+    dur = pmed["dur_row"]
+    pm["pmed_dur_max_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).max().reindex(ids).astype(np.float64))
+    pm["pmed_dur_sum_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).sum().reindex(ids).astype(np.float64))
+    pm["pmed_reas_prog"] = (pmed["PTMEDREAS"] == 1.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_set_max"] = pmed.groupby("USUBJID")["PTMEDSET"].max().reindex(ids).astype(np.float64)
+    pm["pmed_has_meta_set"] = (pmed["PTMEDSET"] == 3.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_has_neo_set"] = (pmed["PTMEDSET"] == 2.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_bresp_worst"] = pmed.groupby("USUBJID")["PTMEDBRESP"].max().reindex(ids).astype(np.float64)
+    for dcode in (1, 2, 3, 4, 5):
+        pm[f"pmed_drug_{dcode}"] = (pmed["PTMEDNAM"] == dcode).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    pm["pmed_tfi_ratio"] = (-p_end).clip(lower=0.0) / (dfi + 30.0)
+    pm["pmed_relapse_lt1y"] = ((p_end > -365.0) & p_end.notna()).astype(np.float32)
+    pm["pmed_lines_rate"] = np.where(
+        pm["pmed_has_any"] > 0.5,
+        np.log1p(pm["pmed_n"] / ((dfi / 365.25) + 0.5)),
+        np.nan,
+    )
+
+    n_meta = (pmed["PTMEDSET"] == 3.0).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).astype(np.float64)
+    n_early = pmed["PTMEDSET"].isin([1.0, 2.0]).groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).astype(np.float64)
+    pm["pmed_meta_n_log"] = np.log1p(n_meta)
+    pm["pmed_early_n_log"] = np.log1p(n_early)
+    pm["pmed_meta_share"] = np.where(pm["pmed_n"] > 0.0, n_meta / np.maximum(pm["pmed_n"], 1.0), np.nan)
+    pm["pmed_min_dur_log"] = np.log1p(dur.groupby(pmed["USUBJID"]).min().reindex(ids).astype(np.float64))
+
+    if not pmed.empty:
+        pmed["_end_ord"] = pmed["end_clip"].fillna(-1e12)
+        pmed["_start_ord"] = pmed["PTMEDSTARTDAY"].fillna(-1e12)
+        pmed_sorted = pmed.sort_values(
+            ["USUBJID", "_end_ord", "_start_ord"],
+            ascending=[True, True, True],
+            kind="mergesort",
+        )
+        g_last = pmed_sorted.groupby("USUBJID", sort=False).last()
+        pm["pmed_last_dur_log"] = np.log1p(g_last["dur_row"].reindex(ids).astype(np.float64))
+    else:
+        pm["pmed_last_dur_log"] = np.nan
+
+    prim_row = (
+        (pmed["PTMEDSET"].isin([1.0, 2.0]) & (pmed["dur_row"] <= 730.0) & (pmed["PTMEDREAS"] == 1.0))
+        | (
+            (pmed["PTMEDSET"] == 3.0)
+            & (((pmed["dur_row"] <= 180.0) & (pmed["PTMEDREAS"] == 1.0)) | (pmed["PTMEDBRESP"] == 4.0))
+        )
+    )
+    pm["pmed_prim_resist"] = (
+        prim_row.groupby(pmed["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    )
+    parts.append(pm)
+
+    # PriorRAD (drop prad_last_end_day)
+    prad = pd.read_csv(sub_dir / "PriorRAD.csv")
+    if not prad.empty:
+        prad["RADIOSTARTDAY"] = pd.to_numeric(prad["RADIOSTARTDAY"], errors="coerce")
+        prad["RADIOENDDAY"] = pd.to_numeric(prad["RADIOENDDAY"], errors="coerce")
+        _clean_cdisc_sentinels(prad, ("RADIOSET", "RADIOLOC"))
+        prad["end_clip"] = prad["RADIOENDDAY"].clip(upper=max_day)
+    else:
+        for c in ("RADIOSTARTDAY", "RADIOENDDAY", "RADIOSET", "RADIOLOC"):
+            if c in prad.columns:
+                prad[c] = pd.Series(dtype=np.float64)
+        prad["end_clip"] = pd.Series(dtype=np.float64)
+    pr = pd.DataFrame(index=ids)
+    pr["prad_n"] = prad.groupby("USUBJID").size().reindex(ids).fillna(0.0).astype(np.float64)
+    pr["prad_has_any"] = (pr["prad_n"] > 0).astype(np.float32)
+    r_end = prad.groupby("USUBJID")["end_clip"].max().reindex(ids).astype(np.float64)
+    r_start = prad.groupby("USUBJID")["RADIOSTARTDAY"].min().reindex(ids).astype(np.float64)
+    pr["prad_last_end_log"] = np.log1p((-r_end).clip(lower=0.0))
+    pr["prad_first_start_log"] = np.log1p((-r_start).clip(lower=0.0))
+    pr["prad_set_max"] = prad.groupby("USUBJID")["RADIOSET"].max().reindex(ids).astype(np.float64)
+    pr["prad_palliative"] = (prad["RADIOSET"] == 3.0).groupby(prad["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    for loc in (1, 2, 4, 6):
+        pr[f"prad_loc_{loc}"] = (prad["RADIOLOC"] == loc).groupby(prad["USUBJID"]).sum().reindex(ids).fillna(0.0).gt(0).astype(np.float32)
+    parts.append(pr)
+
+    # PriorSUR (drop psur_last_day, add psur_gap_from_init_log)
+    psur = pd.read_csv(sub_dir / "PriorSUR.csv")
+    if not psur.empty:
+        psur["SURGERYDAY"] = pd.to_numeric(psur["SURGERYDAY"], errors="coerce")
+        _clean_cdisc_sentinels(psur, ("SURGERYRESIDIS",))
+    else:
+        for c in ("SURGERYDAY", "SURGERYRESIDIS"):
+            if c in psur.columns:
+                psur[c] = pd.Series(dtype=np.float64)
+    ps = pd.DataFrame(index=ids)
+    ps["psur_n"] = psur.groupby("USUBJID").size().reindex(ids).fillna(0.0).astype(np.float64)
+    ps["psur_has_any"] = (ps["psur_n"] > 0).astype(np.float32)
+    s_last = psur.groupby("USUBJID")["SURGERYDAY"].max().reindex(ids).astype(np.float64)
+    ps["psur_last_log"] = np.log1p((-s_last).clip(lower=0.0))
+    ps["psur_residis_pos"] = psur.groupby("USUBJID")["SURGERYRESIDIS"].max().reindex(ids).astype(np.float64)
+    ps["psur_gap_from_init_log"] = np.where(
+        s_last.notna() & stageinitday_raw.notna(),
+        np.log1p((s_last - stageinitday_raw).clip(lower=0.0)),
+        np.nan,
+    )
+    parts.append(ps)
+
+    # Timeline (drop prior_any_last_day, add de_novo_naive)
+    tl = pd.DataFrame(index=ids)
+    any_last = pd.concat([p_end, r_end, s_last], axis=1).max(axis=1)
+    any_first = pd.concat([p_start, r_start, s_last], axis=1).min(axis=1)
+    tl["prior_any_last_log"] = np.log1p((-any_last).clip(lower=0.0))
+    tl["prior_any_first_log"] = np.log1p((-any_first).clip(lower=0.0))
+    tl["prior_modalities"] = (pm["pmed_has_any"] + pr["prad_has_any"] + ps["psur_has_any"]).astype(np.float32)
+    tl["prior_gap_from_init_log"] = np.log1p((any_last - stageinitday_raw).clip(lower=0.0))
+    tl["de_novo_naive"] = ((X["de_novo_meta"] > 0.5) & (pm["pmed_has_any"] < 0.5)).astype(np.float32)
+    parts.append(tl)
+
+    # Step 4: Shift-anchored ECOG (6 cols, linear-only extras excluded) & VS (10 cols)
+    fe, fv = _build_v4_ecog_vs(sub_dir, ids, max_day, include_linear_ecog_extras=False)
+    parts.append(fe)
+    parts.append(fv)
+
+    out = pd.concat(parts, axis=1).replace([np.inf, -np.inf], np.nan)
+    return out.astype(np.float32)

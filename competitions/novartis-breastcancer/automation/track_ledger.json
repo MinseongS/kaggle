@@ -31,11 +31,19 @@
       "updated_at": "20261231-2353"
     },
     "ensemble_and_calibration": {
+      "status": "LOCKED",
+      "consecutive_failures": 1,
+      "wins": 0,
+      "reason": "H008(`s20270102-h008-probit-concordance-stack`)의 2x2 요인 절제에서 패밀리의 두 핵심 축이 모두 소표본(`n=1,146`) 구조적 한계로 등가중 순위 블렌드 대비 열화를 유발함이 실증됨: (1) 중첩 5-fold 내부 OOF 경험적 프로빗 보정·50:50 서브배깅(`n_in≈733`)은 기저 학습 표본 20% 축소 편향과 표본 외 꼬리 노이즈 증폭으로 전체 폴드 등가중 순위 블렌드 대비 `-0.00063` 하락했고, (2) L2-수축 심플렉스 쌍대 C-index 가중치 최적화는 단독 CV가 높은 공선 선형군(`0.631`)에 과집중하고 단독 CV는 낮으나 직교 분산 감소에 필수적인 부스팅 2종(`xgb_cox=0.107`, `xgb_aft=0.112`)을 과소배정해 추가 `-0.00046`(순수 스태킹 `diag_B=-0.00036`, 주 후보 `-0.00084`, 1/5승) 전면 열화를 초래함. 인사이트 I-02에 부합하는 사후 블렌드 가중치/보정 포화 상태이므로 즉시 은퇴(`LOCKED`) 처리하여 탐색 예산을 원천 표현 개선에 집중함.",
+      "updated_at": "20270102-2101",
+      "locked_at": "20270102-2101"
+    },
+    "clinical_oncology_fe": {
       "status": "ACTIVE",
       "consecutive_failures": 1,
       "wins": 0,
-      "reason": "코호트 내 등가중 순위 블렌드를 중첩 5-fold 내부 OOF 무전이 경험적 프로빗 보정·50:50 서브배깅 및 L2-수축 심플렉스 쌍대 C-index 스태킹(w*)으로 대체하고 감쇠 속도 v3_tree(p=101)를 결합하면 꼬리 위험 보존과 최적 패러다임 비중 학습으로 CV_composite 및 시프트 강건성이 동반 상승할 것이라는 가정. Repeat-0 5-fold 실측에서 수학적·무전이 검증(VERIFY_PASS: 해석적 grad 오차 9.85e-11, 단일 행 섭동 max_diff=0.0)은 100% 통과했으나, (1) 중첩 서브폴드(n_in≈733) 편향 및 표본 외 프로빗 꼬리 노이즈 증폭으로 보정·서브배깅 등가중(diag_probit_eq_v3tree=0.65042)이 전체 폴드 등가중 순위 블렌드(diag_A_v3tree_eq=0.65105) 대비 -0.00063 하락했고, (2) 심플렉스 쌍대 C-index 가중치 최적화가 공선 선형군(Lin=0.631)에 치중하고 직교성이 핵심인 부스팅 2종(xgb_cox=0.107, xgb_aft=0.112)을 과소배정해 추가 -0.00046 하락을 유발하면서 순수 스태킹(diag_B_stack_v2tree=0.65045, dComp_5f=-0.00036) 및 주 후보(candidate_h008=0.64996, dComp_5f=-0.00084[1/5승], dReg=-0.00080, dD56=-0.00095, dNL=-0.00066) 모두 SMOKE_FAIL로 기각됨.",
-      "updated_at": "20270102-0900"
+      "reason": "원시 날짜 6열이 로그 열과 순위 단조 중복이므로 제거해도 무방하고 단일 방문(dt==0) 종단 속도를 0.0 대신 NaN으로 분리해 v4_lin(p=131)/v4_tree(p=112)를 구성하면 고정 7-모델 등가중 블렌드의 CV_composite 및 조기 절단(CV_day56)이 동반 상승할 것이라는 가정. Repeat-0 5-fold 실측에서 수학적·무누수 검증(VERIFY_PASS)은 100% 통과했으나, (1) 단조 불변 ObservedRankGauss(pair_rg -0.00018, cox_rg -0.00063)와 달리 Z-점수 L2 선형 2종(cox_z -0.00482, pair_z -0.00431)에서 {day, log1p(-day)} 2-기저 비선형 표현력 붕괴 및 +25열 정규화 희석으로 diag_A가 dComp_5f=-0.00091(dD56=-0.00113, 2/5승)로 하락했고, (2) dt==0->NaN 변환과 v4_tree(p=112) 열 팽창이 관측 창 길이에 종속된 방문 빈도 결측(_isna/NaN 분기) 과적합 및 열 서브샘플링 희석을 일으켜 xgb_cox(-0.00402)·et_mart(-0.00319, dD56=-0.00369)·diag_B(dComp_5f=-0.00057, dD56=-0.00134, 2/5승)가 동반 역행하며 candidate_h010이 dComp_5f=-0.00170(t=-1.13, 1/5승, dReg=-0.00151, dD56=-0.00213, dNL=+0.00019)으로 SMOKE_FAIL 기각됨.",
+      "updated_at": "20270102-2101"
     }
   },
   "refines": {
@@ -103,6 +111,15 @@
       "spec_id": "s20270102-h008-probit-concordance-stack",
       "hypothesis_id": "H008",
       "family_id": "ensemble_and_calibration",
+      "verdict": "KILL",
+      "own_gain_delta": 0.0,
+      "override_note": ""
+    },
+    {
+      "at": "20270102-2101",
+      "spec_id": "s20270102-h010-oncology-line-traj-v4",
+      "hypothesis_id": "H010",
+      "family_id": "clinical_oncology_fe",
       "verdict": "KILL",
       "own_gain_delta": 0.0,
       "override_note": ""
